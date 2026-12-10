@@ -319,8 +319,10 @@ button, a {
   }
 }
 
-/* ─── Tablet breakpoint (768px) ──────────────────────────────────────────── */
-@media (max-width: 768px) {
+/* ─── Tablet breakpoint (640–768px) ──────────────────────────────────────── */
+/* Lower bound matters: without it this rule comes later in the cascade and
+   overrides the single-column phone layout above. */
+@media (min-width: 640px) and (max-width: 768px) {
   .rsp-3col {
     grid-template-columns: repeat(2, 1fr);
     gap: 14px;
@@ -331,4 +333,23 @@ button, a {
 /* Pages that need bottom breathing room on iOS notched devices               */
 .safe-pb {
   padding-bottom: max(40px, env(safe-area-inset-bottom, 40px));
+}
+
+/* ─── Calendar on phones ──────────────────────────────────────────────────── */
+/* Day buttons are a fixed 54px on desktop, wider than a 1/7 column on a phone,
+   so neighbouring days overlapped. Size them to the cell instead. */
+@media (max-width: 639px) {
+  .calendar-picker .rdp-day {
+    min-height: 0;
+    padding: 2px 0;
+  }
+  .calendar-picker .rdp-day_button,
+  .calendar-picker .rdp-today .rdp-day_button {
+    width: min(42px, 100%) !important;
+    height: auto !important;
+    aspect-ratio: 1;
+  }
+  .calendar-picker .rdp-root {
+    --rdp-month-caption-font-size: 1.15rem;
+  }
 }

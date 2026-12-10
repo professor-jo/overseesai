@@ -100,6 +100,23 @@ export default function TripPlan() {
   const hotelTabLabel = ACCOMMODATION_TAB_LABELS[prefs?.accommodation_type] || "Hotels";
   const TABS = getTabs(nights, hotelTabLabel);
   const [activeTab, setActiveTab] = useState("Overview");
+  const tabAnchorRef = useRef(null);
+  const scrollRef = useRef(null);
+
+  // On phones the tab bar is sticky and horizontally scrollable: keep the
+  // chosen tab visible, and if the reader had scrolled down into a long tab,
+  // bring the new tab's content back to the top instead of leaving them mid-page.
+  const selectTab = (tab, btn) => {
+    setActiveTab(tab);
+    btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    const scroller = scrollRef.current, anchor = tabAnchorRef.current;
+    if (!scroller || !anchor) return;
+    // anchor is a zero-height marker just above the (sticky) tab bar, so its
+    // position is the bar's natural, un-stuck position.
+    const anchorTop = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const target = anchorTop;
+    if (scroller.scrollTop > target) scroller.scrollTo({ top: target, behavior: "smooth" });
+  };
   const { isLoggedIn } = useAuth();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -224,7 +241,7 @@ export default function TripPlan() {
   return (
     <>
       <style>{scrollbarCSS}</style>
-      <div className="trip-scroll" style={styles.wrap}>
+      <div className="trip-scroll" style={styles.wrap} ref={scrollRef}>
         <div style={styles.content}>
 
           {/* Header */}
@@ -418,16 +435,18 @@ export default function TripPlan() {
 
 
           {/* Tab Bar — scrolls horizontally on mobile, invisible scrollbar */}
+          <div ref={tabAnchorRef} aria-hidden="true" style={{ height: 0, width: "100%", marginBottom: -16 /* cancel flex gap */ }} />
           <div style={{
             ...styles.tabBar,
             justifyContent: isMobile ? "flex-start" : "space-between",
+            ...(isMobile && styles.tabBarSticky),
           }}>
             {TABS.map((tab) => (
               <button
                 key={tab}
                 type="button"
                 className="trip-tab-btn"
-                onClick={() => setActiveTab(tab)}
+                onClick={(e) => selectTab(tab, e.currentTarget)}
                 style={{
                   ...styles.tabBtn,
                   borderBottom: activeTab === tab ? "2px solid var(--cal-accent)" : "2px solid transparent",
@@ -683,7 +702,7 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
     return (
       <Card key={i}>
         <div style={styles.hotelHeader}>
-          <div>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <div style={styles.hotelName}>{typeIcon} {h.name}</div>
             <div style={styles.hotelType}>{h.type}</div>
           </div>
@@ -789,12 +808,13 @@ function TabFood({ foodSpots, destination, cities }) {
         {spot.popular_dish && (
           <div style={{
             display: "inline-flex", alignItems: "center", gap: 6,
+            maxWidth: "100%", boxSizing: "border-box",
             margin: "6px 0 10px",
             padding: "5px 12px", borderRadius: 8,
             background: "rgba(139,92,246,0.1)",
             border: "1px solid rgba(139,92,246,0.25)",
           }}>
-            <span style={{ fontSize: "0.78rem", color: "rgba(167,139,250,0.7)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>Must Order</span>
+            <span style={{ fontSize: "0.78rem", color: "rgba(167,139,250,0.7)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", whiteSpace: "nowrap", flexShrink: 0 }}>Must Order</span>
             <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#a78bfa" }}>🍴 {spot.popular_dish}</span>
           </div>
         )}
@@ -1209,6 +1229,7 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
       style={{ ...styles.budgetRow, position: "relative" }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onClick={() => setHovered((h) => !h) /* touch screens have no hover: tap toggles the note */}
     >
       <div style={styles.budgetRowLabel}>
         <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1243,10 +1264,11 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
       {hovered && (transportNote || mathNote) && (
         <div style={{
           position: "absolute", left: 0, top: "100%", zIndex: 20,
-          background: "var(--bg-card)", border: "1px solid var(--border-col)",
+          maxWidth: "100%", boxSizing: "border-box",
+          background: "var(--bg-card-solid)", border: "1px solid var(--border-col)",
           borderRadius: 8, padding: "6px 12px",
           fontSize: "0.78rem", color: "var(--text-muted)",
-          whiteSpace: "nowrap", marginTop: 4,
+          whiteSpace: "normal", marginTop: 4,
           boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
           pointerEvents: "none",
         }}>
@@ -1660,7 +1682,7 @@ function CompareRow({ label, value, valueRange, currency, color, dim }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: dim ? "3px 0" : "6px 0", opacity: dim ? 0.65 : 1 }}>
       <span style={{ color: "var(--text-muted)", fontSize: dim ? "0.8rem" : "0.9rem" }}>{label}</span>
-      <span style={{ color, fontWeight: dim ? 500 : 700, fontFamily: dim ? "inherit" : '"Pixelify Sans", sans-serif', fontSize: dim ? "0.85rem" : "1rem" }}>
+      <span style={{ color, fontWeight: dim ? 500 : 800, fontVariantNumeric: "tabular-nums", fontSize: dim ? "0.85rem" : "1rem" }}>
         {display}
       </span>
     </div>
@@ -1672,7 +1694,7 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    height: "calc(100vh - 56px)",
+    height: "calc(100dvh - 56px)",
     width: "100%",
     padding: "16px 16px max(env(safe-area-inset-bottom, 0px) + 16px, 40px)",
     boxSizing: "border-box",
@@ -1731,6 +1753,13 @@ const styles = {
   pricingWarningText: {
     fontSize: "0.84rem",
     lineHeight: 1.45,
+  },
+  tabBarSticky: {
+    position: "sticky",
+    top: -16, // the scroll container has 16px top padding; stick flush to its edge
+    zIndex: 20,
+    background: "var(--bg-app)",
+    scrollbarWidth: "none",
   },
   tabBar: {
     display: "flex",
@@ -1828,8 +1857,7 @@ const styles = {
     justifyContent: "space-between",
     alignItems: "flex-start",
     marginBottom: 6,
-    flexWrap: "wrap",
-    gap: 8,
+    gap: 12,
   },
   hotelName: {
     fontSize: "1.1rem",
@@ -1846,7 +1874,7 @@ const styles = {
   priceTag: {
     textAlign: "right",
     flexShrink: 0,
-    marginLeft: 12,
+    whiteSpace: "nowrap",
   },
   priceAmount: {
     fontSize: "0.92rem",
@@ -1992,12 +2020,17 @@ const styles = {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
+    flexWrap: "wrap",
+    gap: 12,
     marginBottom: 20,
   },
+  // Money figures use the body font: the pixel display font makes digits
+  // like 5/8 and C/O hard to tell apart at a glance.
   budgetTotal: {
-    fontSize: "1.8rem",
-    fontWeight: 900,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontSize: "clamp(1.35rem, 6vw, 1.8rem)",
+    fontWeight: 800,
+    fontVariantNumeric: "tabular-nums",
+    letterSpacing: "-0.01em",
     color: "var(--white)",
   },
   budgetLabel: {
@@ -2062,7 +2095,7 @@ const styles = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    height: "100vh",
+    height: "100dvh",
     gap: 16,
   },
   emptyText: {

@@ -803,14 +803,16 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           </motion.div>
       </div>
 
-      {/* Zoom controls — bottom right */}
+      {/* Zoom controls — bottom right. On phones the bottom CTA panel spans the
+          width and would sit on top of them; pinch-zoom covers it there. */}
+      {!(isMobile && ((!isMultiDest && selected) || (isMultiDest && multiDests.length > 0))) && (
       <div style={{
         position: "absolute", bottom: 32, right: 24, zIndex: 1000,
         display: "flex", flexDirection: "column", gap: 6,
       }}>
-        {[{ label: "+", delta: 1.5 }, { label: "−", delta: 1 / 1.5 }].map(({ label, delta }) => (
-          <button key={label} type="button" onClick={() => handleZoom(delta)} style={{
-            width: 40, height: 40,
+        {[{ label: "+", delta: 1.5, name: "Zoom in" }, { label: "−", delta: 1 / 1.5, name: "Zoom out" }].map(({ label, delta, name }) => (
+          <button key={label} type="button" aria-label={name} onClick={() => handleZoom(delta)} style={{
+            width: 44, height: 44,
             background: isDarkMode ? "rgba(10,10,18,0.88)" : "rgba(255,249,240,0.96)",
             border: isDarkMode ? "1px solid rgba(255,255,255,0.2)" : "1px solid rgba(168,207,223,0.5)",
             borderRadius: 10, cursor: "pointer",
@@ -821,6 +823,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           }}>{label}</button>
         ))}
       </div>
+      )}
 
       {/* Bottom CTA — multi-dest mode */}
       <AnimatePresence>
@@ -1905,7 +1908,7 @@ function StepDatesAndBudget({
             <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: -4 }}>
               Select all that apply — e.g. fly there and rent a car locally
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 7 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
               {TRANSPORT_MODES.map(({ id, label, hint }) => {
                 const sel = transportModes.includes(id);
                 const disabled = disabledModes.has(id);
@@ -1973,7 +1976,7 @@ function StepDatesAndBudget({
           {/* Accommodation type */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={styles.stepTitle}>Where will you stay?</div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 7 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
               {ACCOMMODATION_TYPES.map(({ id, label, hint }) => {
                 const sel = accommodationType === id;
                 return (
@@ -2254,7 +2257,7 @@ function StepPreferencesAndDetails({
           <div style={styles.stepTitle}>What's your top 3 investments?</div>
           <div style={styles.stepHint}>Pick up to 3 — these get the largest budget share</div>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
           {BUDGET_ITEMS.map(item => {
             const sel = topBudgets.includes(item.id);
             const maxed = topBudgets.length >= 3 && !sel;
@@ -2266,8 +2269,9 @@ function StepPreferencesAndDetails({
                   else if (!maxed) setTopBudgets([...topBudgets, item.id]);
                 }}
                 style={{
-                  padding: "10px 14px", borderRadius: 11, cursor: maxed ? "default" : "pointer",
-                  textAlign: "left", fontSize: "0.88rem", fontWeight: sel ? 700 : 500,
+                  padding: "10px", borderRadius: 11, cursor: maxed ? "default" : "pointer",
+                  textAlign: "left", fontSize: "clamp(0.78rem, 3.4vw, 0.88rem)", fontWeight: sel ? 650 : 500,
+                  minWidth: 0, overflowWrap: "anywhere",
                   fontFamily: "inherit",
                   background: sel
                     ? (isDarkMode ? "rgba(13,148,136,0.22)" : "rgba(13,148,136,0.12)")
@@ -2278,7 +2282,10 @@ function StepPreferencesAndDetails({
                   transition: "all 0.15s",
                 }}
               >
-                {item.label}
+                {/* Icon on its own line so long words ("Accommodation") get the
+                    full cell width on narrow phones instead of breaking mid-word. */}
+                <span style={{ display: "block", marginBottom: 2 }}>{item.label.split(" ")[0]}</span>
+                {item.label.split(" ").slice(1).join(" ")}
               </button>
             );
           })}
@@ -2697,7 +2704,7 @@ const mapStyles = {
 const styles = {
   wrap: {
   display: "flex", flexDirection: "column", alignItems: "center",
-  height: "calc(100vh - 56px)",
+  height: "calc(100dvh - 56px)",
   width: "100%",
   padding: "20px 16px max(env(safe-area-inset-bottom, 0px) + 32px, 64px)",
   boxSizing: "border-box",

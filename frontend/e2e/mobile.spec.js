@@ -331,3 +331,28 @@ test.describe("All routes fit mobile viewport", () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 11. Responsive grid helpers collapse to one column on phones
+// ---------------------------------------------------------------------------
+// Regression: the 640–768px tablet rule used to come later in index.css with
+// no lower bound, so it overrode the phone rule and the wizard form rendered
+// two columns on phones with the right column cut off-screen.
+
+test.describe("Responsive grids", () => {
+  for (const cls of ["rsp-3col", "rsp-2col"]) {
+    test(`.${cls} is a single column on phones`, async ({ page }) => {
+      await page.goto("/");
+      const columns = await page.evaluate((c) => {
+        const el = document.createElement("div");
+        el.className = c;
+        el.innerHTML = "<div>a</div><div>b</div><div>c</div>";
+        document.body.appendChild(el);
+        const cols = getComputedStyle(el).gridTemplateColumns.split(" ").filter(Boolean).length;
+        el.remove();
+        return cols;
+      }, cls);
+      expect(columns).toBe(1);
+    });
+  }
+});

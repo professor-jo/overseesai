@@ -21,7 +21,14 @@ export default function TitleBar() {
 
   return (
     <>
-      <div style={{ ...styles.bar, height: barHeight, WebkitAppRegion: hasElectronWindowControls ? "drag" : "initial" }}>
+      <div style={{
+        ...styles.bar,
+        height: barHeight,
+        WebkitAppRegion: hasElectronWindowControls ? "drag" : "initial",
+        // On phones, page content scrolls under the fixed bar; give it a frosted
+        // backdrop so text doesn't show through between the buttons.
+        ...(isMobile && styles.barMobile),
+      }}>
 
         {/* Left: theme toggle */}
         <div style={{ ...noDrag, paddingLeft: 12 }}>
@@ -49,7 +56,7 @@ export default function TitleBar() {
         {/* Right: auth + window controls */}
         <div style={{ ...noDrag, display: "flex", alignItems: "center", gap: 8, paddingRight: 8 }}>
           {isLoggedIn ? (
-            <button type="button" onClick={() => navigate("/my-trips")} style={{ ...styles.authBtn, width: 36, height: 36 }} title="My Trips">
+            <button type="button" onClick={() => navigate("/my-trips")} style={{ ...styles.authBtn, width: isMobile ? 44 : 36, height: isMobile ? 44 : 36 }} title="My Trips" aria-label="My Trips">
               {user?.username?.slice(0, 1).toUpperCase() || "U"}
             </button>
           ) : (
@@ -98,6 +105,12 @@ const styles = {
     alignItems: "center",
     background: "transparent",
     zIndex: 9999,
+  },
+  barMobile: {
+    background: "color-mix(in srgb, var(--bg-app) 78%, transparent)",
+    backdropFilter: "blur(10px)",
+    WebkitBackdropFilter: "blur(10px)",
+    borderBottom: "1px solid var(--border-col)",
   },
   themeBtn: {
     display: "flex",

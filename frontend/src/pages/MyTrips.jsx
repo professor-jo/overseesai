@@ -73,7 +73,7 @@ export default function MyTrips() {
 
   return (
     <div style={{
-      minHeight: "100vh",
+      minHeight: "100dvh",
       background: "var(--bg-app)",
       padding: "76px clamp(16px, 4vw, 24px) max(env(safe-area-inset-bottom, 0px) + 24px, 40px)",
     }}>
