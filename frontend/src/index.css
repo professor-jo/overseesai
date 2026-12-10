@@ -14,6 +14,9 @@ html, body {
 .rsm-geography:focus { outline: none; }
 
 :root {
+  /* Display (pixel) font. Pixelify Sans has no Hangul, so Korean characters
+     fall through to Galmuri11, a matching Korean pixel font (fonts.css). */
+  --font-display: "Pixelify Sans", "Galmuri11", sans-serif;
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
@@ -121,7 +124,7 @@ body {
 /* Calendar (DayPicker) uses Pixelify Sans */
 .calendar-picker,
 .calendar-picker * {
-  font-family: "Pixelify Sans", sans-serif;
+  font-family: var(--font-display);
 }
 
 /* Make DayPicker fill its container */
@@ -352,4 +355,16 @@ button, a {
   .calendar-picker .rdp-root {
     --rdp-month-caption-font-size: 1.15rem;
   }
+}
+
+/* ─── Korean mode ─────────────────────────────────────────────────────────── */
+/* Pretendard is the de-facto Korean UI typeface; its Latin glyphs sit close to
+   the system font used in English mode. Hangul also needs a little more line
+   height and must not break mid-word. */
+:root:lang(ko) {
+  font-family: "Pretendard Variable", Pretendard, system-ui, -apple-system, sans-serif;
+}
+:lang(ko) body {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }

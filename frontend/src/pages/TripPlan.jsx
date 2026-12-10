@@ -5,6 +5,21 @@ import { useIsDarkMode } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import api from "../api";
+import { useLanguage, useT } from "../i18n/LanguageContext";
+import { strings } from "../i18n/strings";
+
+const CURRENT_PLAN_KEY = "currentPlan";
+const CURRENT_PREFS_KEY = "currentPrefs";
+const PENDING_SAVE_KEY = "pendingSave";
+
+function readSession(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 const ACCOMMODATION_TAB_LABELS = { hotel: "Hotels", airbnb: "Stays", hostel: "Hostels", mixed: "Stays" };
 
@@ -51,36 +66,37 @@ const scrollbarCSS = `
 `;
 
 export default function TripPlan() {
+  const { t, locale } = useLanguage();
   const loc = useLocation();
   const nav = useNavigate();
   const { token } = useParams();
   const isSharedView = !!token;
 
-  // Restore plan from sessionStorage if location state was lost during auth redirect.
-  // useState initialiser runs only once on mount, preventing re-renders from
-  // recomputing null after the first render already consumed the sessionStorage item.
-  const [locPlan] = useState(() => {
-    if (loc.state?.plan) return loc.state.plan;
-    try { const s = sessionStorage.getItem("pendingPlan"); if (s) { sessionStorage.removeItem("pendingPlan"); return JSON.parse(s); } } catch { /* ignore */ }
-    return null;
-  });
-  const [locPrefs] = useState(() => {
-    if (loc.state?.preferences) return loc.state.preferences;
-    try { const s = sessionStorage.getItem("pendingPrefs"); if (s) { sessionStorage.removeItem("pendingPrefs"); return JSON.parse(s); } } catch { /* ignore */ }
-    return null;
-  });
+  // The plan arrives in router state. It is also kept in sessionStorage for the
+  // rest of the tab's session so it survives the sign-in/register round trip and
+  // page refreshes. It used to be removed on first read, which lost the plan
+  // whenever the page mounted twice (StrictMode, remounts, refresh after login).
+  const [locPlan] = useState(() => loc.state?.plan ?? readSession(CURRENT_PLAN_KEY));
+  const [locPrefs] = useState(() => loc.state?.preferences ?? readSession(CURRENT_PREFS_KEY));
+  useEffect(() => {
+    if (!locPlan) return;
+    try {
+      sessionStorage.setItem(CURRENT_PLAN_KEY, JSON.stringify(locPlan));
+      if (locPrefs) sessionStorage.setItem(CURRENT_PREFS_KEY, JSON.stringify(locPrefs));
+    } catch { /* storage full or unavailable — router state still works */ }
+  }, [locPlan, locPrefs]);
 
   const [sharedPlan, setSharedPlan] = useState(null);
   const [sharedPrefs, setSharedPrefs] = useState(null);
   const [sharedLoading, setSharedLoading] = useState(isSharedView);
-  const [sharedError, setSharedError] = useState("");
+  const [sharedError, setSharedError] = useState(""); // translation key
 
   useEffect(() => {
     if (!token) return;
     setSharedLoading(true);
     api.get(`/shared/${token}`)
       .then(res => { setSharedPlan(res.data.plan); setSharedPrefs(res.data.prefs); })
-      .catch(() => setSharedError("This trip link is invalid or has expired."))
+      .catch(() => setSharedError("plan.invalidLink"))
       .finally(() => setSharedLoading(false));
   }, [token]);
 
@@ -143,10 +159,10 @@ export default function TripPlan() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, [showSharePopover]);
 
-  async function doSave() {
+  function tripPayload() {
     const dest = prefs?.destination || "Trip";
     const origin = prefs?.origin || "";
-    const res = await api.post("/trips", {
+    return {
       title: `${origin ? origin + " → " : ""}${dest}`,
       origin,
       destination: dest,
@@ -154,17 +170,19 @@ export default function TripPlan() {
       end_date: prefs?.end_date || "",
       plan,
       prefs: prefs || {},
-    });
+    };
+  }
+
+  async function doSave() {
+    const res = await api.post("/trips", tripPayload());
     setSavedTripId(res.data.id);
     setSaved(true);
     return res.data.id;
   }
 
-  function navToAuth() {
-    try {
-      if (locPlan) sessionStorage.setItem("pendingPlan", JSON.stringify(locPlan));
-      if (locPrefs) sessionStorage.setItem("pendingPrefs", JSON.stringify(locPrefs));
-    } catch { /* ignore */ }
+  function navToAuth(action = "save") {
+    // Remember what the user was doing, so it completes once they're back.
+    try { sessionStorage.setItem(PENDING_SAVE_KEY, action); } catch { /* ignore */ }
     nav("/auth", { state: { returnTo: "/plan" } });
   }
 
@@ -176,7 +194,7 @@ export default function TripPlan() {
       await doSave();
     } catch (e) {
       if (e?.response?.status !== 401) {
-        setSaveErr(e?.response?.data?.detail || "Failed to save trip.");
+        setSaveErr(e?.response?.data?.detail || t("plan.saveFailed"));
       }
       // 401: auth:expired event in api.js already redirects to /auth
     } finally {
@@ -184,21 +202,49 @@ export default function TripPlan() {
     }
   }
 
+  // Finish a save that was interrupted by the sign-in / register step.
+  const resumedSave = useRef(false);
+  useEffect(() => {
+    if (!isLoggedIn || !plan || isSharedView || resumedSave.current) return;
+    let pending = null;
+    try { pending = sessionStorage.getItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+    if (!pending) return;
+    resumedSave.current = true;
+    try { sessionStorage.removeItem(PENDING_SAVE_KEY); } catch { /* ignore */ }
+    if (pending === "share") handleShare(); else handleSave();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoggedIn, plan, isSharedView]);
+
   async function handleShare() {
-    if (!isLoggedIn) { navToAuth(); return; }
+    // Re-open the existing link instead of minting a new one on every click.
+    if (shareUrl) { setShowSharePopover(true); return; }
     setSharing(true);
     setSaveErr("");
     try {
-      let tripId = savedTripId;
-      if (!tripId) {
-        tripId = await doSave();
+      let shareToken;
+      if (isLoggedIn) {
+        // Signed in: the trip is saved to their account and shared from there.
+        let tripId = savedTripId;
+        if (!tripId) tripId = await doSave();
+        shareToken = (await api.post(`/trips/${tripId}/share`)).data.share_token;
+      } else {
+        // No account needed to share a link.
+        // If that isn't available (a backend that predates anonymous sharing),
+        // fall back to signing in; the trip is kept and the share completes after.
+        // The api client retries other base URLs on 404, so the error that comes
+        // back isn't reliably a 404: treat any failure or missing token the same.
+        try {
+          shareToken = (await api.post("/share", tripPayload()))?.data?.share_token;
+        } catch (e) {
+          if (e?.response?.status === 413) throw e;
+        }
+        if (typeof shareToken !== "string" || !shareToken) { navToAuth("share"); return; }
       }
-      const res = await api.post(`/trips/${tripId}/share`);
-      setShareUrl(`${window.location.origin}/shared/${res.data.share_token}`);
+      setShareUrl(`${window.location.origin}/shared/${shareToken}`);
       setShowSharePopover(true);
     } catch (e) {
       if (e?.response?.status !== 401) {
-        setSaveErr(e?.response?.data?.detail || "Failed to share trip. Please try again.");
+        setSaveErr(e?.response?.data?.detail || t("plan.shareFailed"));
       }
       // 401: auth:expired event in api.js already redirects to /auth
     } finally {
@@ -215,7 +261,7 @@ export default function TripPlan() {
   if (isSharedView && sharedLoading) {
     return (
       <div style={styles.empty}>
-        <div style={{ ...styles.emptyText, fontSize: "1rem", opacity: 0.6 }}>Loading trip…</div>
+        <div style={{ ...styles.emptyText, fontSize: "1rem", opacity: 0.6 }}>{t("plan.loading")}</div>
       </div>
     );
   }
@@ -223,8 +269,8 @@ export default function TripPlan() {
   if (isSharedView && sharedError) {
     return (
       <div style={styles.empty}>
-        <div style={styles.emptyText}>{sharedError}</div>
-        <button style={styles.backBtn} onClick={() => nav("/")}>← Plan a New Trip</button>
+        <div style={styles.emptyText}>{t(sharedError)}</div>
+        <button style={styles.backBtn} onClick={() => nav("/")}>{t("plan.planNew")}</button>
       </div>
     );
   }
@@ -232,8 +278,8 @@ export default function TripPlan() {
   if (!plan) {
     return (
       <div style={styles.empty}>
-        <div style={styles.emptyText}>No trip plan found.</div>
-        <button style={styles.backBtn} onClick={() => nav("/")}>← Plan a New Trip</button>
+        <div style={styles.emptyText}>{t("plan.notFound")}</div>
+        <button style={styles.backBtn} onClick={() => nav("/")}>{t("plan.planNew")}</button>
       </div>
     );
   }
@@ -247,11 +293,11 @@ export default function TripPlan() {
           {/* Header */}
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} style={styles.header}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-              <button style={{ ...styles.newTripBtn, minHeight: 44 }} onClick={() => nav("/")}>← New Trip</button>
+              <button style={{ ...styles.newTripBtn, minHeight: 44 }} onClick={() => nav("/")}>{t("plan.newTrip")}</button>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", position: "relative" }}>
                 {isLoggedIn && !isSharedView && (
                   <button style={{ ...styles.newTripBtn, color: "var(--text-muted)", minHeight: 44 }} onClick={() => nav("/my-trips")}>
-                    My Trips
+                    {t("plan.myTrips")}
                   </button>
                 )}
                 {/* Share button */}
@@ -276,7 +322,7 @@ export default function TripPlan() {
                         <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
                         <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
                       </svg>
-                      {sharing ? "Sharing…" : "Share"}
+                      {sharing ? t("plan.sharing") : t("plan.share")}
                     </button>
 
                     {/* Share popover */}
@@ -304,7 +350,7 @@ export default function TripPlan() {
                         >
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                             <span style={{ fontWeight: 700, fontSize: "0.88rem", color: isDarkMode ? "#fff" : "#334455" }}>
-                              Share this trip
+                              {t("plan.shareTitle")}
                             </span>
                             <button onClick={() => setShowSharePopover(false)} style={{ background: "none", border: "none", cursor: "pointer", color: isDarkMode ? "rgba(255,255,255,0.4)" : "rgba(100,120,140,0.6)", fontSize: "1.1rem", lineHeight: 1, padding: 0 }}>×</button>
                           </div>
@@ -343,11 +389,11 @@ export default function TripPlan() {
                                 transition: "background 0.15s",
                               }}
                             >
-                              {copied ? "Copied!" : "Copy link"}
+                              {copied ? t("plan.copied") : t("plan.copy")}
                             </button>
                           </div>
                           <div style={{ marginTop: 8, fontSize: "0.72rem", color: isDarkMode ? "rgba(255,255,255,0.35)" : "rgba(100,120,140,0.6)" }}>
-                            Anyone with this link can view this trip.
+                            {t("plan.shareNote")}
                           </div>
                         </motion.div>
                       )}
@@ -369,7 +415,7 @@ export default function TripPlan() {
                     onClick={handleSave}
                     disabled={saving || saved}
                   >
-                    {saved ? "✓ Saved!" : saving ? "Saving…" : "Save Trip"}
+                    {saved ? t("plan.saved") : saving ? t("plan.saving") : t("plan.save")}
                   </button>
                 )}
 
@@ -378,7 +424,7 @@ export default function TripPlan() {
                     style={{ ...styles.newTripBtn, background: "var(--cal-accent)", border: "none", color: "#fff", minHeight: 44 }}
                     onClick={() => nav("/")}
                   >
-                    Plan your own trip →
+                    {t("plan.planOwn")}
                   </button>
                 )}
               </div>
@@ -390,7 +436,7 @@ export default function TripPlan() {
               ...styles.destination,
               fontSize: "clamp(1.6rem, 5.5vw, 2.4rem)",
             }}>
-              {prefs?.destination || "Your Trip"}
+              {prefs?.destination || t("plan.yourTrip")}
             </div>
             {prefs?.origin && (
               <div style={{ fontSize: "0.88rem", color: "var(--text-muted)", marginTop: -2, marginBottom: 2 }}>
@@ -401,12 +447,12 @@ export default function TripPlan() {
               {(() => {
                 const fmt = (iso) => {
                   const [y, m, d] = iso.split("-");
-                  return new Date(+y, +m - 1, +d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+                  return new Date(+y, +m - 1, +d).toLocaleDateString(locale, { month: "short", day: "numeric" });
                 };
                 const s = prefs?.start_date; const e = prefs?.end_date;
                 const year = s ? s.split("-")[0] : "";
-                return s && e ? `${fmt(s)} – ${fmt(e)}, ${year}` : "";
-              })()} · {prefs?.group_size} traveler{prefs?.group_size !== 1 ? "s" : ""} · {prefs?.budget?.toLocaleString()} {prefs?.currency}
+                return s && e ? t("plan.dateRange", { start: fmt(s), end: fmt(e), year }) : "";
+              })()} · {t("plan.travelers", { n: prefs?.group_size })} · {prefs?.budget?.toLocaleString()} {prefs?.currency}
               <span style={{
                 marginLeft: 6,
                 padding: "2px 8px",
@@ -419,7 +465,7 @@ export default function TripPlan() {
                 verticalAlign: "middle",
                 display: "inline-block",
               }}>
-                {prefs?.budget_type === "per_person" ? "per person" : "total"}
+                {prefs?.budget_type === "per_person" ? t("plan.perPerson") : t("plan.total")}
               </span>
             </div>
           </motion.div>
@@ -428,7 +474,7 @@ export default function TripPlan() {
           <div style={styles.pricingWarning}>
             <span style={styles.pricingWarningIcon}>⚠️</span>
             <span style={styles.pricingWarningText}>
-              Budget and pricing figures are rough estimates and may vary based on factors
+              {t("plan.pricingWarning")}
             </span>
           </div>
 
@@ -457,7 +503,7 @@ export default function TripPlan() {
                   ...(isMobile && { flex: "0 0 auto" }),
                 }}
               >
-                {tab}
+                {t(`tab.${tab}`)}
               </button>
             ))}
           </div>
@@ -490,25 +536,26 @@ export default function TripPlan() {
 
 function placeCategoryStyle(category = "") {
   const c = category.toLowerCase();
-  if (c.includes("park") || c.includes("nature") || c.includes("garden") || c.includes("hike"))
+  if (c.includes("park") || c.includes("nature") || c.includes("garden") || c.includes("hike") || /공원|자연|정원|하이킹|산/.test(c))
     return { color: "#4ade80", bg: "rgba(74,222,128,0.1)", border: "rgba(74,222,128,0.3)" };
-  if (c.includes("museum") || c.includes("gallery") || c.includes("art") || c.includes("cultural") || c.includes("culture"))
+  if (c.includes("museum") || c.includes("gallery") || c.includes("art") || c.includes("cultural") || c.includes("culture") || /박물관|미술관|갤러리|예술|문화/.test(c))
     return { color: "#a78bfa", bg: "rgba(167,139,250,0.1)", border: "rgba(167,139,250,0.3)" };
-  if (c.includes("market") || c.includes("shop") || c.includes("bazaar"))
+  if (c.includes("market") || c.includes("shop") || c.includes("bazaar") || /시장|쇼핑|상점/.test(c))
     return { color: "#fbbf24", bg: "rgba(251,191,36,0.1)", border: "rgba(251,191,36,0.3)" };
-  if (c.includes("beach") || c.includes("waterfront") || c.includes("harbour") || c.includes("lake"))
+  if (c.includes("beach") || c.includes("waterfront") || c.includes("harbour") || c.includes("lake") || /해변|해안|호수|항구|바다/.test(c))
     return { color: "#38bdf8", bg: "rgba(56,189,248,0.1)", border: "rgba(56,189,248,0.3)" };
-  if (c.includes("view") || c.includes("lookout") || c.includes("observation"))
+  if (c.includes("view") || c.includes("lookout") || c.includes("observation") || /전망|뷰/.test(c))
     return { color: "#0d9488", bg: "rgba(13,148,136,0.1)", border: "rgba(13,148,136,0.3)" };
-  if (c.includes("night") || c.includes("bar") || c.includes("entertainment") || c.includes("club"))
+  if (c.includes("night") || c.includes("bar") || c.includes("entertainment") || c.includes("club") || /나이트|바|클럽|유흥|엔터/.test(c))
     return { color: "#f472b6", bg: "rgba(244,114,182,0.1)", border: "rgba(244,114,182,0.3)" };
-  if (c.includes("historic") || c.includes("monument") || c.includes("temple") || c.includes("castle"))
+  if (c.includes("historic") || c.includes("monument") || c.includes("temple") || c.includes("castle") || /역사|기념|사원|절|성|궁/.test(c))
     return { color: "#fb923c", bg: "rgba(251,146,60,0.1)", border: "rgba(251,146,60,0.3)" };
   return { color: "var(--text-muted)", bg: "rgba(255,255,255,0.06)", border: "rgba(255,255,255,0.15)" };
 }
 
 // ─── Overview Tab ─────────────────────────────────────────────────────────────
 function TabOverview({ plan, prefs }) {
+  const t = useT();
   const destination = prefs?.destination || "";
   const mapsSearch = (q) =>
     `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
@@ -517,7 +564,7 @@ function TabOverview({ plan, prefs }) {
     <div style={styles.tabContent}>
 
       {plan.recommended_places?.length > 0 && (
-        <Card title="🗺️ Recommended Places">
+        <Card title={t("overview.places")}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
             {plan.recommended_places.map((p, i) => {
               const { color, bg, border } = placeCategoryStyle(p.category);
@@ -552,7 +599,7 @@ function TabOverview({ plan, prefs }) {
                     <span style={{ color: "var(--text-muted)", fontSize: "0.78rem", lineHeight: 1.45 }}>{p.why}</span>
                   )}
                   <span style={{ color: "#0d9488", fontSize: "0.7rem", fontWeight: 600, letterSpacing: "0.02em" }}>
-                    Find on Maps ↗
+                    {t("overview.findOnMaps")}
                   </span>
                 </a>
               );
@@ -563,10 +610,10 @@ function TabOverview({ plan, prefs }) {
 
 
       {plan.local_tips?.length > 0 && (
-        <Card title="💡 Local Tips">
+        <Card title={t("overview.tips")}>
           <ul style={styles.tipList}>
-            {plan.local_tips.map((t, i) => (
-              <li key={i} style={styles.tipItem}>{t}</li>
+            {plan.local_tips.map((tip, i) => (
+              <li key={i} style={styles.tipItem}>{tip}</li>
             ))}
           </ul>
         </Card>
@@ -575,16 +622,16 @@ function TabOverview({ plan, prefs }) {
 
 
       {prefs?.additional_notes && (
-        <Card title="📝 Your Notes, Applied">
+        <Card title={t("overview.notes")}>
           <p style={styles.noteText}>
-            We actively used your note to tailor hotels, activities, food picks, and itinerary recommendations:
+            {t("overview.notesBody")}
           </p>
           <p style={{ ...styles.noteText, marginTop: 8, fontStyle: "italic" }}>“{prefs.additional_notes}”</p>
         </Card>
       )}
 
       {plan.weather_note && (
-        <Card title="🌤️ Weather">
+        <Card title={t("overview.weather")}>
           <ul style={{ margin: 0, padding: "0 0 0 18px", display: "flex", flexDirection: "column", gap: 6 }}>
             {plan.weather_note
               .split(/(?<=[.!?])\s+/)
@@ -623,10 +670,11 @@ function normalizeResourceUrl(url, fallbackName, fallbackLocation) {
   return buildSearchUrl(fallbackName, fallbackLocation);
 }
 
-function ResourceLink({ href, label = "Open link" }) {
+function ResourceLink({ href, label }) {
+  const t = useT();
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" style={styles.linkBtn}>
-      🔗 {label}
+      🔗 {label ?? t("link.open")}
     </a>
   );
 }
@@ -676,7 +724,7 @@ function CityHeader({ name }) {
     }}>
       <span style={{ fontSize: "1.1rem" }}>📍</span>
       <span style={{
-        fontFamily: '"Pixelify Sans", sans-serif',
+        fontFamily: "var(--font-display)",
         fontSize: "1.05rem", fontWeight: 700,
         color: "var(--cal-accent)",
       }}>{name}</span>
@@ -685,15 +733,16 @@ function CityHeader({ name }) {
 }
 
 const ACCOM_META = {
-  hotel:  { icon: "🏨", emptyMsg: "No hotel recommendations available.",  linkLabel: "Find on Maps",       buildLink: (name, loc) => buildSearchUrl(name, loc) },
-  airbnb: { icon: "🏠", emptyMsg: "No stay recommendations available.",   linkLabel: "Search on Airbnb",   buildLink: (name, loc) => `https://www.airbnb.com/s/${encodeURIComponent(loc || name)}/homes` },
-  hostel: { icon: "🛏️", emptyMsg: "No hostel recommendations available.", linkLabel: "Search on Hostelworld", buildLink: (name, loc) => `https://www.hostelworld.com/findabed.php/ChosenCity.${encodeURIComponent(loc || name)}` },
-  mixed:  { icon: "🏠", emptyMsg: "No accommodation recommendations available.", linkLabel: "Find on Maps", buildLink: (name, loc) => buildSearchUrl(name, loc) },
+  hotel:  { icon: "🏨", linkKey: "link.maps",        buildLink: (name, loc) => buildSearchUrl(name, loc) },
+  airbnb: { icon: "🏠", linkKey: "link.airbnb",      buildLink: (name, loc) => `https://www.airbnb.com/s/${encodeURIComponent(loc || name)}/homes` },
+  hostel: { icon: "🛏️", linkKey: "link.hostelworld", buildLink: (name, loc) => `https://www.hostelworld.com/findabed.php/ChosenCity.${encodeURIComponent(loc || name)}` },
+  mixed:  { icon: "🏠", linkKey: "link.maps",        buildLink: (name, loc) => buildSearchUrl(name, loc) },
 };
 
 function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
+  const t = useT();
   const meta = ACCOM_META[accommodationType] || ACCOM_META.hotel;
-  if (!hotels.length) return <EmptyState>{meta.emptyMsg}</EmptyState>;
+  if (!hotels.length) return <EmptyState>{t(`hotels.empty.${ACCOM_META[accommodationType] ? accommodationType : "hotel"}`)}</EmptyState>;
   const groups = groupByCity(hotels, cities);
   const renderHotel = (h, i) => {
     const typeIcon = accommodationType === "airbnb" ? "🏠"
@@ -708,14 +757,14 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
           </div>
           <div style={styles.priceTag}>
             <div style={styles.priceAmount}>{currency} {h.price_per_night?.toLocaleString?.() ?? h.price_per_night}</div>
-            <div style={styles.priceLabel}>/ night</div>
+            <div style={styles.priceLabel}>{t("hotels.perNight")}</div>
           </div>
         </div>
         {accommodationType === "hotel" && h.stars && <Stars count={h.stars} />}
         <div style={styles.hotelLocation}>📍 {h.location}</div>
         <p style={styles.hotelWhy}>{h.why}</p>
         <div style={{ marginTop: 10 }}>
-          <ResourceLink href={meta.buildLink(h.name, h.location)} label={meta.linkLabel} />
+          <ResourceLink href={meta.buildLink(h.name, h.location)} label={t(meta.linkKey)} />
         </div>
         {h.amenities?.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -741,7 +790,8 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
 
 // ─── Activities Tab ───────────────────────────────────────────────────────────
 function TabActivities({ activities, currency, cities }) {
-  if (!activities.length) return <EmptyState>No activities available.</EmptyState>;
+  const t = useT();
+  if (!activities.length) return <EmptyState>{t("activities.empty")}</EmptyState>;
   const groups = groupByCity(activities, cities);
   const renderActivity = (a, i) => (
     <Card key={i}>
@@ -752,11 +802,11 @@ function TabActivities({ activities, currency, cities }) {
       <p style={styles.activityDesc}>{a.description}</p>
       <div style={styles.activityMeta}>
         <span>⏱️ {a.duration}</span>
-        <span>💰 {a.cost_per_person > 0 ? `${currency} ${a.cost_per_person?.toLocaleString?.() ?? a.cost_per_person} / person` : "Free"}</span>
-        <span>🕐 Best: {a.best_time}</span>
+        <span>💰 {a.cost_per_person > 0 ? t("activities.perPerson", { amount: `${currency} ${a.cost_per_person?.toLocaleString?.() ?? a.cost_per_person}` }) : t("activities.free")}</span>
+        <span>🕐 {t("activities.best", { time: a.best_time })}</span>
       </div>
       <div style={{ marginTop: 10 }}>
-        <ResourceLink href={buildSearchUrl(a.name)} label="Find on Maps" />
+        <ResourceLink href={buildSearchUrl(a.name)} label={t("link.maps")} />
       </div>
       {a.tags?.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -782,7 +832,8 @@ function TabActivities({ activities, currency, cities }) {
 
 // ─── Food Tab ─────────────────────────────────────────────────────────────────
 function TabFood({ foodSpots, destination, cities }) {
-  if (!foodSpots.length) return <EmptyState>No food recommendations available.</EmptyState>;
+  const t = useT();
+  if (!foodSpots.length) return <EmptyState>{t("food.empty")}</EmptyState>;
 
   const renderFoodSpot = (spot, i) => {
     const price = spot.avg_price || spot.price_level || null;
@@ -814,7 +865,7 @@ function TabFood({ foodSpots, destination, cities }) {
             background: "rgba(139,92,246,0.1)",
             border: "1px solid rgba(139,92,246,0.25)",
           }}>
-            <span style={{ fontSize: "0.78rem", color: "rgba(167,139,250,0.7)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", whiteSpace: "nowrap", flexShrink: 0 }}>Must Order</span>
+            <span style={{ fontSize: "0.78rem", color: "rgba(167,139,250,0.7)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", whiteSpace: "nowrap", flexShrink: 0 }}>{t("food.mustOrder")}</span>
             <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#a78bfa" }}>🍴 {spot.popular_dish}</span>
           </div>
         )}
@@ -840,7 +891,7 @@ function TabFood({ foodSpots, destination, cities }) {
         </div>
 
         <div style={{ marginTop: 10 }}>
-          <ResourceLink href={mapsUrl} label="Find on Maps" />
+          <ResourceLink href={mapsUrl} label={t("link.maps")} />
         </div>
       </Card>
     );
@@ -866,7 +917,8 @@ function TabFood({ foodSpots, destination, cities }) {
 
 // ─── Transportation Tab ───────────────────────────────────────────────────────
 function TabTransportation({ options, currency, origin, destination, overrideNote, groupSize = 1 }) {
-  if (!options.length) return <EmptyState>No transportation options available.</EmptyState>;
+  const t = useT();
+  if (!options.length) return <EmptyState>{t("transport.empty")}</EmptyState>;
   return (
     <div style={styles.tabContent}>
       {overrideNote && (
@@ -878,20 +930,20 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
       )}
       {(origin || destination) && (
         <Card>
-          <p style={styles.noteText}>From <strong>{origin || "your location"}</strong> to <strong>{destination || "your destination"}</strong></p>
+          <p style={styles.noteText}>{t("transport.fromTo", { from: origin || t("transport.yourLocation"), to: destination || t("transport.yourDestination") })}</p>
         </Card>
       )}
       {options.map((opt, i) => {
         const typeStr = opt.type || opt.mode || "";
         const cabinStr = opt.cabin || opt.class || "";
-        const modeIcon = /train|rail|euro|shinkansen/i.test(typeStr) ? "🚄"
-          : /bus|coach/i.test(typeStr) ? "🚌"
-          : /car|drive|rental/i.test(typeStr) ? "🚗"
-          : /ferry|boat|ship/i.test(typeStr) ? "⛴️"
+        const modeIcon = /train|rail|euro|shinkansen|기차|열차|철도|신칸센|KTX/i.test(typeStr) ? "🚄"
+          : /bus|coach|버스/i.test(typeStr) ? "🚌"
+          : /car|drive|rental|자동차|렌터카|차량|운전/i.test(typeStr) ? "🚗"
+          : /ferry|boat|ship|페리|배|선박/i.test(typeStr) ? "⛴️"
           : "✈️";
-        const cabinColor = /first/i.test(cabinStr) ? "#f59e0b"
-          : /business/i.test(cabinStr) ? "#8b5cf6"
-          : /premium/i.test(cabinStr) ? "#3b82f6"
+        const cabinColor = /first|퍼스트|일등석/i.test(cabinStr) ? "#f59e0b"
+          : /business|비즈니스/i.test(cabinStr) ? "#8b5cf6"
+          : /premium|프리미엄/i.test(cabinStr) ? "#3b82f6"
           : "var(--text-muted)";
 
         // Support both new structured priceEstimate and legacy estimated_cost_per_group
@@ -923,10 +975,10 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
                     background: "rgba(13,148,136,0.12)", border: "1px solid rgba(13,148,136,0.35)",
                     color: "var(--cal-accent)", whiteSpace: "nowrap",
                   }}>
-                    Est. {priceDisplay}
+                    {t("transport.est", { price: priceDisplay })}
                   </span>
                   <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", paddingRight: 4 }}>
-                    per person
+                    {t("transport.perPerson")}
                   </span>
                 </div>
               )}
@@ -949,7 +1001,7 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
               )}
               {confidence && (
                 <span style={{ fontSize: "0.75rem", color: confidenceColor, fontWeight: 600 }}>
-                  ● {confidence} confidence
+                  ● {t(`transport.confidence.${confidence}`)}
                 </span>
               )}
             </div>
@@ -979,7 +1031,8 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
 
 // ─── Weekly Plan Tab ──────────────────────────────────────────────────────────
 function TabWeeklyPlan({ weeklyPlan, destination }) {
-  if (!weeklyPlan.length) return <EmptyState>No weekly plan available.</EmptyState>;
+  const t = useT();
+  if (!weeklyPlan.length) return <EmptyState>{t("weekly.empty")}</EmptyState>;
   const mapsSearch = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q + " " + (destination || ""))}`;
   const weekColors = ["#0d9488", "#8b5cf6", "#f59e0b", "#3b82f6", "#ec4899", "#4ade80", "#fb923c", "#38bdf8"];
 
@@ -1002,7 +1055,7 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
                     background: `${accent}18`, border: `1px solid ${accent}44`,
                     borderRadius: 999, padding: "3px 10px",
                   }}>
-                    Week {week.week}
+                    {t("weekly.week", { n: week.week })}
                   </span>
                   {week.dates && (
                     <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
@@ -1012,7 +1065,7 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
                 </div>
                 <div style={{
                   fontSize: "1.1rem", fontWeight: 700,
-                  fontFamily: '"Pixelify Sans", sans-serif',
+                  fontFamily: "var(--font-display)",
                   color: "var(--white)",
                 }}>
                   {week.theme}
@@ -1031,7 +1084,7 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
             {week.highlights?.length > 0 && (
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-muted)", marginBottom: 8 }}>
-                  Highlights
+                  {t("weekly.highlights")}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {week.highlights.map((h, j) => (
@@ -1063,7 +1116,7 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
             {week.suggested_excursions?.length > 0 && (
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-muted)", marginBottom: 8 }}>
-                  Day Trips & Excursions
+                  {t("weekly.excursions")}
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
                   {week.suggested_excursions.map((ex, j) => (
@@ -1110,8 +1163,9 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
 
 // ─── Itinerary Tab ────────────────────────────────────────────────────────────
 function TabItinerary({ itinerary, currency }) {
+  const t = useT();
   const [openDay, setOpenDay] = useState(0);
-  if (!itinerary.length) return <EmptyState>No itinerary available.</EmptyState>;
+  if (!itinerary.length) return <EmptyState>{t("itinerary.empty")}</EmptyState>;
   return (
     <div style={styles.tabContent}>
       {itinerary.map((day, i) => (
@@ -1121,7 +1175,7 @@ function TabItinerary({ itinerary, currency }) {
             style={styles.dayHeader}
             onClick={() => setOpenDay(openDay === i ? -1 : i)}
           >
-            <div style={styles.dayNum}>Day {day.day}</div>
+            <div style={styles.dayNum}>{t("itinerary.day", { n: day.day })}</div>
             <div style={styles.dayTheme}>{day.theme}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               {day.estimated_daily_cost != null && (
@@ -1143,9 +1197,9 @@ function TabItinerary({ itinerary, currency }) {
                 <div style={styles.dayBody}>
                   {day.date && <div style={styles.dayDate}>{day.date}</div>}
                   {[
-                    { time: "🌅 Morning",   text: day.morning },
-                    { time: "☀️ Afternoon", text: day.afternoon },
-                    { time: "🌙 Evening",   text: day.evening },
+                    { time: t("itinerary.morning"),   text: day.morning },
+                    { time: t("itinerary.afternoon"), text: day.afternoon },
+                    { time: t("itinerary.evening"),   text: day.evening },
                   ].map(({ time, text }) => text && (
                     <div key={time} style={styles.daySlot}>
                       <div style={styles.daySlotLabel}>{time}</div>
@@ -1155,9 +1209,9 @@ function TabItinerary({ itinerary, currency }) {
                   {day.meals && (
                     <div style={styles.mealsRow}>
                       {[
-                        ["☕ Breakfast", day.meals.breakfast],
-                        ["🥗 Lunch",    day.meals.lunch],
-                        ["🍷 Dinner",   day.meals.dinner],
+                        [t("itinerary.breakfast"), day.meals.breakfast],
+                        [t("itinerary.lunch"),    day.meals.lunch],
+                        [t("itinerary.dinner"),   day.meals.dinner],
                       ].filter(([, v]) => v).map(([label, val]) => (
                         <div key={label} style={styles.mealItem}>
                           <div style={styles.mealLabel}>{label}</div>
@@ -1177,33 +1231,34 @@ function TabItinerary({ itinerary, currency }) {
 }
 
 // ─── Budget Tab ───────────────────────────────────────────────────────────────
-function budgetMathNote(key, value, currency, nights, groupSize) {
+function budgetMathNote(key, value, currency, nights, groupSize, t) {
   const fmt = (n) => Math.round(n).toLocaleString();
   const g = groupSize || 1;
   const n = nights || 1;
   const perPerson = value / g;
   switch (key) {
     case "hotels":
-      return `${currency} ${fmt(perPerson / n)} /person/night × ${n} nights × ${g} traveler${g !== 1 ? "s" : ""}`;
+      return t("budget.math.hotels", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
     case "activities":
-      return `${currency} ${fmt(perPerson)} /person × ${g} traveler${g !== 1 ? "s" : ""}`;
+      return t("budget.math.activities", { amount: `${currency} ${fmt(perPerson)}`, g });
     case "food":
-      return `${currency} ${fmt(perPerson / n)} /person/day × ${g} traveler${g !== 1 ? "s" : ""} × ${n} days`;
+      return t("budget.math.food", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
     case "transport":
-      return `${currency} ${fmt(perPerson)} /person (group flight total ÷ ${g} traveler${g !== 1 ? "s" : ""} + local)`;
+      return t("budget.math.transport", { amount: `${currency} ${fmt(perPerson)}`, g });
     case "shopping":
-      return `${currency} ${fmt(perPerson / n)} /person/day × ${g} traveler${g !== 1 ? "s" : ""} × ${n} nights`;
+      return t("budget.math.shopping", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
     default: return null;
   }
 }
 
 function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, transportModes = ["flight"] }) {
+  const t = useT();
   const [hovered, setHovered] = useState(false);
   const pct = item.pct ?? Math.round((item.value / total) * 100);
   const perPersonVal = Math.round(item.value / groupSize);
   // transport uses pre-divided displayValue; other items divide here
   const primaryVal = item.displayValue != null ? item.displayValue : (perPersonMode ? perPersonVal : item.value);
-  const mathNote = budgetMathNote(item.key, item.value, currency, nights, groupSize);
+  const mathNote = budgetMathNote(item.key, item.value, currency, nights, groupSize, t);
 
   const hasRange = item.range?.min != null && item.range?.max != null && item.range.min !== item.range.max;
   // range and breakdown are already pre-divided to the correct mode in TabBudget
@@ -1217,10 +1272,11 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
         const flMin = bd.international.min;
         const flMax = bd.international.max;
         const loc = bd.local || 0;
-        const suffix = perPersonMode ? " /person" : " total";
-        return loc > 0
-          ? `${currency} ${flMin.toLocaleString()}–${flMax.toLocaleString()} flights + ${currency} ${loc.toLocaleString()} local${suffix}`
-          : `${currency} ${flMin.toLocaleString()}–${flMax.toLocaleString()} flights${suffix}`;
+        return t("budget.transportNote", {
+          flights: `${currency} ${flMin.toLocaleString()}–${flMax.toLocaleString()}`,
+          local: loc > 0 ? `${currency} ${loc.toLocaleString()}` : "",
+          perPerson: perPersonMode,
+        });
       })()
     : null;
 
@@ -1241,13 +1297,13 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
             <>
               <div style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>
                 {currency} {dispRangeMin.toLocaleString()} – {dispRangeMax.toLocaleString()}
-                {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>/person</span>}
+                {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>{t("budget.perPersonSuffix")}</span>}
               </div>
             </>
           ) : (
             <div style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>
               {currency} {primaryVal.toLocaleString()}
-              {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>/person</span>}
+              {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>{t("budget.perPersonSuffix")}</span>}
             </div>
           )}
         </div>
@@ -1283,25 +1339,25 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
                 {(() => {
                   const primary = transportModes[0] ?? "flight";
                   const primaryLabel =
-                    primary === "own_car"    ? "⛽ Fuel & tolls" :
-                    primary === "car_rental" ? "🚗 Rental + fuel" :
-                    primary === "bus_train"  ? "🚌 Bus / Train"  :
-                    "✈️ Flights";
+                    primary === "own_car"    ? t("budget.mode.fuel") :
+                    primary === "car_rental" ? t("budget.mode.rental") :
+                    primary === "bus_train"  ? t("budget.mode.busTrain")  :
+                    t("budget.mode.flights");
                   const extras = transportModes.slice(1).map((m) =>
-                    m === "car_rental" ? "🚙 + Car Rental" :
-                    m === "bus_train"  ? "🚌 + Local Transit" :
-                    m === "own_car"    ? "🚗 + Own Car" :
-                    "✈️ + Flight"
+                    m === "car_rental" ? t("budget.mode.plusRental") :
+                    m === "bus_train"  ? t("budget.mode.plusTransit") :
+                    m === "own_car"    ? t("budget.mode.plusOwnCar") :
+                    t("budget.mode.plusFlight")
                   );
                   return [primaryLabel, ...extras].join(" ");
-                })()}{perPersonMode ? " (per person)" : " (total)"}
+                })()}{perPersonMode ? t("budget.scope.perPerson") : t("budget.scope.total")}
               </span>
               <span>{currency} {bd.international.min.toLocaleString()} – {bd.international.max.toLocaleString()}</span>
             </div>
           )}
           {bd.local > 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", color: "var(--text-muted)" }}>
-              <span>🚌 Local transport</span>
+              <span>{t("budget.localTransport")}</span>
               <span>{currency} {bd.local.toLocaleString()}</span>
             </div>
           )}
@@ -1321,7 +1377,8 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
 }
 
 function TabBudget({ budget, prefs }) {
-  if (!budget) return <EmptyState>No budget breakdown available.</EmptyState>;
+  const t = useT();
+  if (!budget) return <EmptyState>{t("budget.empty")}</EmptyState>;
 
   const nights = (() => {
     try {
@@ -1398,19 +1455,19 @@ function TabBudget({ budget, prefs }) {
   const isOverBudget = enteredTotal != null && enteredTotal < rangeMin;
 
   const accomIcon = { hotel: "🏨", airbnb: "🏠", hostel: "🛏️", mixed: "🏠" }[prefs?.accommodation_type] || "🏨";
-  const accomLabel = ACCOMMODATION_TAB_LABELS[prefs?.accommodation_type] || "Hotels";
+  const accomLabel = t(`tab.${ACCOMMODATION_TAB_LABELS[prefs?.accommodation_type] || "Hotels"}`);
 
   const items = [
     { key: "hotels",   label: `${accomIcon} ${accomLabel}`,  value: budget.hotels_total,
       displayValue: Math.round((budget.hotels_total || 0) * scale), range: hotelsRange, color: "#0d9488" },
-    { key: "activities", label: "🎭 Experiences & Attractions", value: budget.activities_total,
+    { key: "activities", label: t("budget.item.activities"), value: budget.activities_total,
       displayValue: Math.round((budget.activities_total || 0) * scale), range: activitiesRange, color: "#8b5cf6" },
-    { key: "food",     label: "🍽️ Food",            value: budget.food_total,
+    { key: "food",     label: t("budget.item.food"),            value: budget.food_total,
       displayValue: Math.round((budget.food_total || 0) * scale), range: foodRange, color: "#f59e0b" },
-    { key: "transport",label: "🚗 Transportation",   value: transportTotal,             color: "#3b82f6",
+    { key: "transport",label: t("budget.item.transport"),   value: transportTotal,             color: "#3b82f6",
       displayValue: perPersonMode ? Math.round(transportTotal / groupSize) : transportTotal,
       range: transportRange ?? { min: tRangeMin, max: tRangeMax }, breakdown: transportBreakdown },
-    { key: "shopping", label: "🛍️ Shopping, Misc & Incidentals", value: budget.shopping_misc_total || 0,
+    { key: "shopping", label: t("budget.item.shopping"), value: budget.shopping_misc_total || 0,
       displayValue: Math.round((budget.shopping_misc_total || 0) * scale), range: shoppingRange, color: "#ec4899", alwaysShow: true },
   ].filter((i) => i.value > 0 || i.alwaysShow);
 
@@ -1442,11 +1499,11 @@ function TabBudget({ budget, prefs }) {
     <div style={styles.tabContent}>
 
       {(hasPriorities || hasActivityPrefs) && (
-        <Card title="🎯 Your Preferences">
+        <Card title={t("budget.yourPrefs")}>
           {hasPriorities && (
             <div style={{ marginBottom: hasActivityPrefs ? 14 : 0 }}>
               <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 8 }}>
-                Investment Priorities
+                {t("budget.investPriorities")}
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {prefs.budget_priorities.map((p, i) => {
@@ -1461,7 +1518,7 @@ function TabBudget({ budget, prefs }) {
                     }}>
                       <span style={{ fontSize: "0.7rem", fontWeight: 800, color: col }}>#{i + 1}</span>
                       <span style={{ fontSize: "0.82rem", color: "var(--white)", fontWeight: 600 }}>
-                        {PRIORITY_LABELS[p] ?? p}
+                        {strings.en[`budget.priority.${p}`] ? t(`budget.priority.${p}`) : p}
                       </span>
                     </div>
                   );
@@ -1472,7 +1529,7 @@ function TabBudget({ budget, prefs }) {
           {hasActivityPrefs && (
             <div>
               <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 8 }}>
-                Activity Preferences
+                {t("budget.activityPrefs")}
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {prefs.activity_preferences.map((a, i) => (
@@ -1480,7 +1537,7 @@ function TabBudget({ budget, prefs }) {
                     fontSize: "0.8rem", padding: "4px 12px", borderRadius: 999,
                     background: "rgba(251,191,36,0.1)", border: "1px solid rgba(251,191,36,0.3)",
                     color: "#fbbf24", fontWeight: 500,
-                  }}>{ACTIVITY_LABELS[a] ?? a}</span>
+                  }}>{strings.en[`budget.activity.${a}`] ? t(`budget.activity.${a}`) : a}</span>
                 ))}
               </div>
             </div>
@@ -1488,18 +1545,18 @@ function TabBudget({ budget, prefs }) {
         </Card>
       )}
 
-      <Card title="Budget Breakdown">
+      <Card title={t("budget.breakdown")}>
         <div style={styles.budgetSummary}>
           <div style={{ display: "flex", gap: 24, alignItems: "flex-end", flexWrap: "wrap" }}>
             {perPersonMode ? (
               <div>
                 <div style={styles.budgetTotal}>{prefs?.currency} {rangeMinPP.toLocaleString()} – {rangeMaxPP.toLocaleString()}</div>
-                <div style={styles.budgetLabel}>Est. per person</div>
+                <div style={styles.budgetLabel}>{t("budget.estPerPerson")}</div>
               </div>
             ) : (
               <div>
                 <div style={styles.budgetTotal}>{prefs?.currency} {rangeMin.toLocaleString()} – {rangeMax.toLocaleString()}</div>
-                <div style={styles.budgetLabel}>Est. total · {groupSize} traveler{groupSize !== 1 ? "s" : ""}</div>
+                <div style={styles.budgetLabel}>{t("budget.estTotal", { n: groupSize })}</div>
               </div>
             )}
           </div>
@@ -1509,7 +1566,7 @@ function TabBudget({ budget, prefs }) {
             border: `1px solid ${isWithinBudget ? "var(--cal-accent)" : "#ef4444"}`,
             color: isWithinBudget ? "var(--cal-accent-fg)" : "#fca5a5",
           }}>
-            {isWithinBudget ? "✅ Within Budget" : isOverBudget ? "⚠️ Over Budget" : "✅ Under Budget"}
+            {isWithinBudget ? t("budget.within") : isOverBudget ? t("budget.over") : t("budget.under")}
           </div>
         </div>
 
@@ -1519,7 +1576,7 @@ function TabBudget({ budget, prefs }) {
 
         {budget.savings_tip && (
           <div style={styles.savingsTip}>
-            <span style={{ fontWeight: 700 }}>💡 Tip: </span>{budget.savings_tip}
+            <span style={{ fontWeight: 700 }}>{t("budget.tip")}</span>{budget.savings_tip}
           </div>
         )}
       </Card>
@@ -1540,20 +1597,20 @@ function TabBudget({ budget, prefs }) {
             fontSize: "0.88rem", color: "var(--white)", lineHeight: 1.6,
           }}>
             <div style={{ fontWeight: 800, color: "#f87171", marginBottom: 6, fontSize: "0.95rem" }}>
-              ⚠️ Budget Warning
+              {t("budget.warning")}
             </div>
             {tooLow && (
-              <div>Your budget works out to only <strong>{prefs.currency} {Math.round(perPersonPerDay)}/person/day</strong> — this is below the minimum needed for meals, transport, and accommodation in most destinations. Consider increasing your budget significantly.</div>
+              <div>{t("budget.tooLow", { amount: `${prefs.currency} ${Math.round(perPersonPerDay)}` })}</div>
             )}
             {!tooLow && severely && (
-              <div>Your entered budget of <strong>{prefs.currency} {entTotal.toLocaleString()}</strong> is less than half of the AI's realistic estimate of <strong>{prefs.currency} {estimateTotal.toLocaleString()}</strong>. This trip is likely not feasible at your current budget — consider raising it or shortening the trip.</div>
+              <div>{t("budget.severely", { entered: `${prefs.currency} ${entTotal.toLocaleString()}`, estimate: `${prefs.currency} ${estimateTotal.toLocaleString()}` })}</div>
             )}
           </div>
         );
       })()}
 
       {prefs?.budget && (
-        <Card title="Budget vs. Estimate">
+        <Card title={t("budget.vsEstimate")}>
           {(() => {
             const groupSize = prefs.group_size ?? 1;
             const enteredTotal = prefs.budget_type === "per_person"
@@ -1567,15 +1624,15 @@ function TabBudget({ budget, prefs }) {
               <div style={styles.budgetCompare}>
                 {perPersonMode ? (
                   <>
-                    <CompareRow label="Your Budget (per person)" value={Math.round(enteredPerPerson)} currency={prefs.currency} color="var(--cal-accent)" />
+                    <CompareRow label={t("budget.yourBudgetPP")} value={Math.round(enteredPerPerson)} currency={prefs.currency} color="var(--cal-accent)" />
                     <div style={styles.divider} />
-                    <CompareRow label="AI Estimate range (per person)" valueRange={[rangeMinPP, rangeMaxPP]} currency={prefs.currency} color={estColor} />
+                    <CompareRow label={t("budget.estimatePP")} valueRange={[rangeMinPP, rangeMaxPP]} currency={prefs.currency} color={estColor} />
                   </>
                 ) : (
                   <>
-                    <CompareRow label="Your Budget (total)" value={enteredTotal} currency={prefs.currency} color="var(--cal-accent)" />
+                    <CompareRow label={t("budget.yourBudgetTotal")} value={enteredTotal} currency={prefs.currency} color="var(--cal-accent)" />
                     <div style={styles.divider} />
-                    <CompareRow label="AI Estimate range (total)" valueRange={[rangeMin, rangeMax]} currency={prefs.currency} color={estColor} />
+                    <CompareRow label={t("budget.estimateTotal")} valueRange={[rangeMin, rangeMax]} currency={prefs.currency} color={estColor} />
                   </>
                 )}
               </div>
@@ -1594,7 +1651,7 @@ function TabBudget({ budget, prefs }) {
                   fontSize: "0.84rem", color: "var(--white)", lineHeight: 1.55,
                 }}>
                   <span style={{ fontWeight: 700, color: "#10b981" }}>✅ </span>
-                  Your budget is within the estimated range — you're on track!
+                  {t("budget.onTrack")}
                 </div>
               );
             }
@@ -1603,7 +1660,7 @@ function TabBudget({ budget, prefs }) {
             const diffPP = isUnder ? Math.round(rangeMinPP - enteredBudgetPP) : Math.round(enteredBudgetPP - rangeMaxPP);
             const diffTotal = Math.round(diffPP * groupSize);
             const diffLabel = perPersonMode
-              ? `${prefs.currency} ${diffPP.toLocaleString()}/person`
+              ? t("budget.diffPerPerson", { amount: `${prefs.currency} ${diffPP.toLocaleString()}` })
               : `${prefs.currency} ${diffTotal.toLocaleString()}`;
 
             return (
@@ -1616,12 +1673,12 @@ function TabBudget({ budget, prefs }) {
                 {isUnder ? (
                   <>
                     <span style={{ fontWeight: 700, color: "#f87171" }}>⚠️ </span>
-                    Your budget is around <strong>~{diffLabel} under</strong> the estimated trip cost.
+                    {t("budget.underBy", { diff: diffLabel })}
                   </>
                 ) : (
                   <>
                     <span style={{ fontWeight: 700, color: "#38bdf8" }}>ℹ️ </span>
-                    Your budget is about <strong>~{diffLabel} over</strong> the estimated trip cost — there's room to upgrade.
+                    {t("budget.overBy", { diff: diffLabel })}
                   </>
                 )}
               </div>
@@ -1726,7 +1783,7 @@ const styles = {
   destination: {
     fontSize: "2.4rem",
     fontWeight: 900,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     color: "var(--white)",
   },
   dateRow: {
@@ -1776,7 +1833,7 @@ const styles = {
     border: "none",
     borderRadius: 0,
     cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     fontSize: "1.05rem",
     letterSpacing: "0.03em",
     transition: "color 0.2s, border-color 0.2s",
@@ -1804,7 +1861,7 @@ const styles = {
   cardTitle: {
     fontSize: "1rem",
     fontWeight: 700,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     color: "var(--white)",
     marginBottom: 12,
   },
@@ -1862,7 +1919,7 @@ const styles = {
   hotelName: {
     fontSize: "1.1rem",
     fontWeight: 700,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     color: "var(--white)",
   },
   hotelType: {
@@ -1907,7 +1964,7 @@ const styles = {
   activityName: {
     fontSize: "1.05rem",
     fontWeight: 700,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     color: "var(--white)",
   },
   activityDesc: {
@@ -1955,7 +2012,7 @@ const styles = {
   dayTheme: {
     fontSize: "1rem",
     fontWeight: 700,
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     flex: 1,
     color: "var(--white)",
   },
@@ -2115,7 +2172,7 @@ const styles = {
     background: "transparent",
     color: "var(--white)",
     cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     fontSize: "1rem",
   },
 };

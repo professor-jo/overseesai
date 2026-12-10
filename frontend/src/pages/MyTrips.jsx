@@ -3,17 +3,19 @@ import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../contexts/AuthContext";
 import api from "../api";
+import { useLanguage } from "../i18n/LanguageContext";
 
-function formatDate(str) {
+function formatDate(str, locale) {
   if (!str) return "";
   try {
-    return new Date(str).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    return new Date(str).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
   } catch { return str; }
 }
 
 export default function MyTrips() {
   const { isLoggedIn, user, logout } = useAuth();
   const navigate = useNavigate();
+  const { t, locale } = useLanguage();
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(null);
@@ -31,7 +33,7 @@ export default function MyTrips() {
       const res = await api.get("/trips");
       setTrips(res.data);
     } catch (e) {
-      setErr("Failed to load trips.");
+      setErr(t("trips.loadFailed"));
     } finally {
       setLoading(false);
     }
@@ -43,7 +45,7 @@ export default function MyTrips() {
       await api.delete(`/trips/${id}`);
       setTrips((t) => t.filter((x) => x.id !== id));
     } catch {
-      setErr("Failed to delete trip.");
+      setErr(t("trips.deleteFailed"));
     } finally {
       setDeleting(null);
     }
@@ -54,7 +56,7 @@ export default function MyTrips() {
       const res = await api.get(`/trips/${id}`);
       navigate("/plan", { state: { plan: res.data.plan, preferences: res.data.prefs } });
     } catch {
-      setErr("Failed to load trip.");
+      setErr(t("trips.openFailed"));
     }
   }
 
@@ -98,7 +100,7 @@ export default function MyTrips() {
           </button>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
             <div>
-              <h1 style={{ margin: 0, fontSize: "clamp(22px, 6vw, 28px)", fontWeight: 800, color: "var(--white)", fontFamily: '"Pixelify Sans", sans-serif' }}>My Trips</h1>
+              <h1 style={{ margin: 0, fontSize: "clamp(22px, 6vw, 28px)", fontWeight: 800, color: "var(--white)", fontFamily: "var(--font-display)" }}>{t("trips.title")}</h1>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>
                 Saved by {user?.username}
               </div>
@@ -133,7 +135,7 @@ export default function MyTrips() {
                   fontSize: 14,
                 }}
               >
-                Sign Out
+                {t("trips.signOut")}
               </button>
             </div>
           </div>
@@ -168,8 +170,8 @@ export default function MyTrips() {
             }}
           >
             <div style={{ fontSize: 48, marginBottom: 16 }}>🗺️</div>
-            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, color: "var(--white)" }}>No saved trips yet</div>
-            <div style={{ fontSize: 14, marginBottom: 24 }}>Generate a trip plan and save it to see it here.</div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, color: "var(--white)" }}>{t("trips.emptyTitle")}</div>
+            <div style={{ fontSize: 14, marginBottom: 24 }}>{t("trips.emptyBody")}</div>
             <button
               onClick={() => navigate("/")}
               style={{
@@ -183,7 +185,7 @@ export default function MyTrips() {
                 cursor: "pointer",
               }}
             >
-              Plan a Trip
+              {t("trips.planTrip")}
             </button>
           </motion.div>
         ) : (
@@ -228,15 +230,16 @@ export default function MyTrips() {
                         alignItems: "center",
                         justifyContent: "center",
                       }}
-                      title="Delete trip"
+                      title={t("trips.delete")}
+                      aria-label={t("trips.delete")}
                     >
                       {deleting === trip.id ? "…" : "×"}
                     </button>
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    {formatDate(trip.start_date)} – {formatDate(trip.end_date)}
+                    {formatDate(trip.start_date, locale)} – {formatDate(trip.end_date, locale)}
                     <span style={{ marginLeft: 12, opacity: 0.6 }}>
-                      Saved {formatDate(trip.created_at)}
+                      {t("trips.savedOn", { date: formatDate(trip.created_at, locale) })}
                     </span>
                   </div>
                 </motion.div>

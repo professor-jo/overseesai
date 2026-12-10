@@ -43,3 +43,30 @@ class Trip(Base):
 
     def prefs(self) -> dict:
         return json.loads(self.prefs_json) if self.prefs_json else {}
+
+
+class SharedPlan(Base):
+    """A trip shared by link without an account.
+
+    Kept separate from Trip (whose user_id is required) so anonymous sharing
+    needs no migration of the existing table.
+    """
+
+    __tablename__ = "shared_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    share_token = Column(String(64), unique=True, index=True, nullable=False)
+    title = Column(String(256), nullable=False)
+    origin = Column(String(128))
+    destination = Column(String(128))
+    start_date = Column(String(16))
+    end_date = Column(String(16))
+    plan_json = Column(Text, nullable=False)
+    prefs_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def plan(self) -> dict:
+        return json.loads(self.plan_json)
+
+    def prefs(self) -> dict:
+        return json.loads(self.prefs_json) if self.prefs_json else {}

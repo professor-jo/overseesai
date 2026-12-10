@@ -9,6 +9,8 @@ import api from "../api";
 import { useIsDarkMode, useTheme } from "../contexts/ThemeContext";
 import ThemeToggle from "../components/ThemeToggle";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useLanguage, useT } from "../i18n/LanguageContext";
+import { ko as koLocale } from "react-day-picker/locale";
 
 // ─── City name normalizer ─────────────────────────────────────────────────────
 function formatCityFromNominatim(item) {
@@ -103,17 +105,17 @@ function pad2(n) { return String(n).padStart(2, "0"); }
 function toYYYYMMDD(d) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
-function formatDateRange(range) {
-  if (!range?.from) return "Select travel dates";
-  const fmt = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+function formatDateRange(range, t, locale) {
+  if (!range?.from) return t("dates.select");
+  const fmt = (d) => d.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
   if (!range.to) return fmt(range.from) + " → ?";
   const nights = Math.round((range.to - range.from) / 86400000);
-  const label = nights === 0 ? "1 day" : `${nights} night${nights !== 1 ? "s" : ""}`;
-  return `${fmt(range.from)} → ${fmt(range.to)} (${label})`;
+  return `${fmt(range.from)} → ${fmt(range.to)} (${t("dates.duration", { nights })})`;
 }
 
 // ─── Location Input (origin, dropdown-only) ──────────────────────────────────
 function LocationInput({ value, onChange, placeholder, inputStyle: style, isDarkMode }) {
+  const t = useT();
   const [query, setQuery] = useState(value || "");
   const [confirmed, setConfirmed] = useState(!!value);
   const [suggestions, setSuggestions] = useState([]);
@@ -205,7 +207,7 @@ function LocationInput({ value, onChange, placeholder, inputStyle: style, isDark
       </AnimatePresence>
       {!confirmed && query.length > 0 && !loading && suggestions.length === 0 && (
         <div style={{ fontSize: "0.78rem", color: "#f87171", marginTop: 4 }}>
-          Please select a location from the dropdown.
+          {t("map.locationRequired")}
         </div>
       )}
     </div>
@@ -214,6 +216,7 @@ function LocationInput({ value, onChange, placeholder, inputStyle: style, isDark
 
 // ─── Map Search Bar ───────────────────────────────────────────────────────────
 function MapSearchBar({ onSelect, isDarkMode = true }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -258,7 +261,7 @@ function MapSearchBar({ onSelect, isDarkMode = true }) {
         border: isDarkMode ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(168,207,223,0.4)",
       }}>
         <span style={mapStyles.searchIcon}>🔍</span>
-        <input type="text" placeholder="Search destination…" value={query}
+        <input type="text" placeholder={t("map.searchPlaceholder")} value={query}
           onChange={(e) => { setQuery(e.target.value); search(e.target.value); }}
           style={{ ...mapStyles.searchInput, color: isDarkMode ? "#fff" : "#334455" }}
           autoFocus
@@ -445,6 +448,7 @@ const GEO_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json";
 
 // ─── Map Phase ────────────────────────────────────────────────────────────────
 function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [] }) {
+  const { t, lang } = useLanguage();
   const isDarkMode = useIsDarkMode();
   const isMobile = useIsMobile();
   const mapBg = isDarkMode ? "#0d1424" : "#b8dce8";
@@ -537,7 +541,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
     const dest = { name: shortName, coords, type, countryName };
     if (isMultiDest) {
       if (type === "country") {
-        setMultiDestHint(`Pick a specific city in ${shortName} — use the search bar or click a city pin`);
+        setMultiDestHint(t("map.pickCityIn", { country: shortName }));
         setTimeout(() => setMultiDestHint(""), 3500);
         setPosition(constrain({ coordinates: [coords[1], coords[0]], zoom: 5 }));
         return;
@@ -553,7 +557,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
       setRecommendationError("");
       setPosition(constrain({ coordinates: [coords[1], coords[0]], zoom: 5 }));
     }
-  }, [isMultiDest, toggleMultiDestItem]);
+  }, [isMultiDest, toggleMultiDestItem, t]);
 
 
 
@@ -563,28 +567,28 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
     setRecommendationError("");
     setFocusedRecommendation(null);
     try {
-      const response = await api.post("/recommend-cities", { country: countryName, limit: 5 });
+      const response = await api.post("/recommend-cities", { country: countryName, limit: 5, language: lang });
       const items = Array.isArray(response?.data?.cities) ? response.data.cities : [];
       const normalized = items.slice(0, 5).map((city) => ({
         name: city.name,
         coords: [Number(city.lat) || 0, Number(city.lon) || 0],
-        style: city.style_fit || "Great for diverse travel styles.",
-        description: city.description || "A memorable destination with standout local experiences.",
+        style: city.style_fit || t("map.recDefaultStyle"),
+        description: city.description || t("map.recDefaultDesc"),
         attractions: Array.isArray(city.attractions) ? city.attractions : [],
         vibe: city.vibe || "",
         best_for: city.best_for || "",
       }));
       setCityRecommendations(normalized);
       if (!normalized.length) {
-        setRecommendationError("No recommendations were returned for this country yet.");
+        setRecommendationError(t("map.noRecsCountry"));
       }
     } catch (error) {
       setCityRecommendations([]);
-      setRecommendationError(error?.response?.data?.detail || "Could not generate recommendations right now.");
+      setRecommendationError(error?.response?.data?.detail || t("map.recsFailed"));
     } finally {
       setRecommendationLoading(false);
     }
-  }, []);
+  }, [t, lang]);
 
 
 
@@ -640,11 +644,11 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           {CONTINENTS.map((c) => (
             <MapMarker key={c.name} coordinates={c.coords}>
               <text textAnchor="middle" style={{
-                fontFamily: '"Pixelify Sans", sans-serif',
+                fontFamily: "var(--font-display)",
                 fontSize: `${(isMobile ? 30 : 14) / position.zoom}px`,
                 fill: isDarkMode ? "rgba(255,255,255,0.75)" : "rgba(70,100,130,0.6)",
                 fontWeight: 900, letterSpacing: "0.15em", pointerEvents: "none", userSelect: "none",
-              }}>{c.name}</text>
+              }}>{t(`continent.${c.name}`)}</text>
             </MapMarker>
           ))}
 
@@ -674,7 +678,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                 <circle r={5.2 / position.zoom} fill={cityPingColor} fillOpacity={isDarkMode ? 0.2 : 0.3} />
                 {showLabel && (
                   <text y={-(isMobile ? 22 : 7) / position.zoom} textAnchor="middle" style={{
-                    fontFamily: '"Pixelify Sans", sans-serif',
+                    fontFamily: "var(--font-display)",
                     fontSize: `${(isMobile ? 22 : 10) / position.zoom}px`,
                     fill: isDarkMode ? "rgba(255,255,255,0.8)" : "rgba(51,68,85,0.85)",
                     fontWeight: 700, pointerEvents: "none", userSelect: "none",
@@ -710,10 +714,14 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
         </ZoomableGroup>
       </ComposableMap>
 
-      {/* Search overlay */}
-      <div style={mapStyles.topOverlay}>
-        <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.1 }}
+      {/* Search overlay. On phones it floats in the middle of the screen until a
+          place is picked, then moves up so the map and Continue button show. */}
+      <div style={{
+        ...mapStyles.topOverlay,
+        ...(isMobile && !(selected || multiDests.length > 0 || showRecommendations) ? mapStyles.topOverlayCentered : null),
+      }}>
+        <motion.div layout initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, delay: 0.1, layout: { duration: 0.35, ease: "easeOut" } }}
           style={{
             ...mapStyles.titleCard,
             padding: isMobile ? "10px 14px 10px" : "20px 24px 16px",
@@ -733,11 +741,11 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             fontSize: isMobile ? "1.25rem" : "1.9rem",
             color: isDarkMode ? "#fff" : "#334455",
           }}>
-            Where do you want to go?
+            {t("map.title")}
           </div>
           {!isMobile && (
             <div style={{ ...mapStyles.heroHint, color: isDarkMode ? "rgba(255,255,255,0.45)" : "rgba(100,120,140,0.6)" }}>
-              Search or click a country on the map
+              {t("map.hint")}
             </div>
           )}
           <MapSearchBar onSelect={handleSearchSelect} isDarkMode={isDarkMode} />
@@ -758,7 +766,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
               display: "flex", alignItems: "center", gap: 8,
               background: "none", border: "none", cursor: "pointer", padding: "4px 2px",
               color: isDarkMode ? "rgba(255,255,255,0.6)" : "rgba(80,110,130,0.85)",
-              fontSize: "0.82rem", fontFamily: '"Pixelify Sans", sans-serif', fontWeight: 600,
+              fontSize: "0.82rem", fontFamily: "var(--font-display)", fontWeight: 600,
               textAlign: "left",
             }}
           >
@@ -771,14 +779,14 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             }}>
               {isMultiDest && <span style={{ color: "#fff", fontSize: 12, lineHeight: 1, fontWeight: 900 }}>✓</span>}
             </span>
-            Multi-city trip
+            {t("map.multiCity")}
             {isMultiDest && (
               <span style={{
                 marginLeft: 2,
                 color: isDarkMode ? "rgba(255,255,255,0.35)" : "rgba(100,120,140,0.55)",
                 fontSize: "0.76rem", fontWeight: 400,
               }}>
-                {multiDests.length}/5 selected
+                {t("map.selectedCount", { count: multiDests.length })}
               </span>
             )}
           </button>
@@ -810,7 +818,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
         position: "absolute", bottom: 32, right: 24, zIndex: 1000,
         display: "flex", flexDirection: "column", gap: 6,
       }}>
-        {[{ label: "+", delta: 1.5, name: "Zoom in" }, { label: "−", delta: 1 / 1.5, name: "Zoom out" }].map(({ label, delta, name }) => (
+        {[{ label: "+", delta: 1.5, name: t("map.zoomIn") }, { label: "−", delta: 1 / 1.5, name: t("map.zoomOut") }].map(({ label, delta, name }) => (
           <button key={label} type="button" aria-label={name} onClick={() => handleZoom(delta)} style={{
             width: 44, height: 44,
             background: isDarkMode ? "rgba(10,10,18,0.88)" : "rgba(255,249,240,0.96)",
@@ -859,13 +867,13 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             </div>
             {multiDests.length < 2 && (
               <div style={{ fontSize: "0.8rem", color: "rgba(255,255,255,0.45)", pointerEvents: "none" }}>
-                Select at least 2 destinations
+                {t("map.selectAtLeast2")}
               </div>
             )}
             {multiDests.length >= 2 && (
               <motion.button type="button" whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }}
                 style={mapStyles.ctaBtn} onClick={() => onConfirm(multiDests)}
-              >Plan Multi-City Trip →</motion.button>
+              >{t("map.planMulti")}</motion.button>
             )}
           </motion.div>
         )}
@@ -906,7 +914,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                 }}
                 style={mapStyles.recommendBtn}
               >
-                {showRecommendations ? "Hide city recommendations" : "Recommend a city"}
+                {showRecommendations ? t("map.hideRecommend") : t("map.recommend")}
               </button>
             )}
             {showRecommendations && (
@@ -915,10 +923,10 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                   <CityLoadingOverlay />
                 ) : (
                 <>
-                <div style={mapStyles.recommendTitle}>Top 5 cities in {recommendationCountry}</div>
+                <div style={mapStyles.recommendTitle}>{t("map.topCities", { country: recommendationCountry })}</div>
                 {recommendationError && <div style={mapStyles.recommendError}>{recommendationError}</div>}
                 {!recommendationError && cityRecommendations.length === 0 && (
-                  <div style={mapStyles.recommendHint}>No recommendations available.</div>
+                  <div style={mapStyles.recommendHint}>{t("map.noRecs")}</div>
                 )}
                 <div style={mapStyles.recommendList}>
                   {cityRecommendations.map((city) => (
@@ -949,20 +957,20 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                       {focusedRecommendation.vibe && (
                         <div style={mapStyles.cityBulletRow}>
                           <span style={mapStyles.cityBulletIcon}>✨</span>
-                          <span style={mapStyles.cityBulletText}><strong>Vibe:</strong> {focusedRecommendation.vibe}</span>
+                          <span style={mapStyles.cityBulletText}><strong>{t("map.vibe")}</strong> {focusedRecommendation.vibe}</span>
                         </div>
                       )}
                       {focusedRecommendation.best_for && (
                         <div style={mapStyles.cityBulletRow}>
                           <span style={mapStyles.cityBulletIcon}>🎯</span>
-                          <span style={mapStyles.cityBulletText}><strong>Best for:</strong> {focusedRecommendation.best_for}</span>
+                          <span style={mapStyles.cityBulletText}><strong>{t("map.bestFor")}</strong> {focusedRecommendation.best_for}</span>
                         </div>
                       )}
                       {focusedRecommendation.attractions.length > 0 && (
                         <div style={mapStyles.cityBulletRow}>
                           <span style={mapStyles.cityBulletIcon}>📍</span>
                           <span style={mapStyles.cityBulletText}>
-                            <strong>Top attractions:</strong>{" "}
+                            <strong>{t("map.topAttractions")}</strong>{" "}
                             {focusedRecommendation.attractions.map((a, i) => (
                               <span key={i}>
                                 <a
@@ -990,7 +998,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             )}
             <motion.button type="button" whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }}
               style={mapStyles.ctaBtn} onClick={() => onConfirm(selected)}
-            >Plan this trip →</motion.button>
+            >{t("map.planThis")}</motion.button>
           </motion.div>
         )}
       </AnimatePresence>
@@ -1031,7 +1039,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             padding: "5px 12px",
             fontSize: "0.82rem",
             fontWeight: 700,
-            fontFamily: '"Pixelify Sans", sans-serif',
+            fontFamily: "var(--font-display)",
             pointerEvents: "none",
             zIndex: 500,
             backdropFilter: "blur(10px)",
@@ -1069,7 +1077,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                 borderRadius: 12, padding: "10px 12px 10px",
                 boxShadow: "0 6px 24px rgba(0,0,0,0.38)",
                 backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)",
-                fontFamily: '"Pixelify Sans", sans-serif',
+                fontFamily: "var(--font-display)",
               }}
             >
               {/* close button */}
@@ -1084,7 +1092,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
               >×</button>
 
               {clickPopup.loading ? (
-                <div style={{ fontSize: "0.8rem", opacity: 0.6, paddingTop: 4 }}>Finding city…</div>
+                <div style={{ fontSize: "0.8rem", opacity: 0.6, paddingTop: 4 }}>{t("map.findingCity")}</div>
               ) : (
                 <>
                   <div style={{ fontWeight: 700, fontSize: "0.88rem", letterSpacing: "0.02em", paddingRight: 14, lineHeight: 1.3 }}>
@@ -1113,11 +1121,11 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                       background: "#0d9488", color: "#fff",
                       border: "none", borderRadius: 7, cursor: "pointer",
                       fontSize: "0.8rem", fontWeight: 700,
-                      fontFamily: '"Pixelify Sans", sans-serif',
+                      fontFamily: "var(--font-display)",
                       letterSpacing: "0.03em",
                     }}
                   >
-                    {isMultiDest ? "Add destination" : "Select"}
+                    {isMultiDest ? t("map.addDestination") : t("map.select")}
                   </button>
                 </>
               )}
@@ -1157,7 +1165,8 @@ function StepDots({ step }) {
 }
 
 // ─── StepBox — unified shell for all 3 steps ─────────────────────────────────
-function StepBox({ children, onBack, backLabel = "← Back", onAltBack, altBackLabel, onNext, onSubmit, loading, err, isLast, streamChars = 0 }) {
+function StepBox({ children, onBack, backLabel, onAltBack, altBackLabel, onNext, onSubmit, loading, err, isLast, streamChars = 0 }) {
+  const t = useT();
   const isDarkMode = useIsDarkMode();
   const isMobile = useIsMobile();
   const borderColor = isDarkMode ? "rgba(255,255,255,0.12)" : "rgba(168,207,223,0.35)";
@@ -1220,7 +1229,7 @@ function StepBox({ children, onBack, backLabel = "← Back", onAltBack, altBackL
               onClick={onBack}
               disabled={loading}
             >
-              {backLabel}
+              {backLabel ?? t("wizard.back")}
             </motion.button>
             {onAltBack && (
               <motion.button
@@ -1259,7 +1268,7 @@ function StepBox({ children, onBack, backLabel = "← Back", onAltBack, altBackL
               onClick={onSubmit}
               disabled={loading}
             >
-              ✈️ Generate My Trip Plan
+              {t("wizard.generate")}
             </motion.button>
           ) : (
             <motion.button
@@ -1273,7 +1282,7 @@ function StepBox({ children, onBack, backLabel = "← Back", onAltBack, altBackL
               onClick={onNext}
               disabled={loading}
             >
-              Next →
+              {t("wizard.next")}
             </motion.button>
           )}
         </div>
@@ -1285,6 +1294,7 @@ function StepBox({ children, onBack, backLabel = "← Back", onAltBack, altBackL
 // ─── Wizard ───────────────────────────────────────────────────────────────────
 export default function Wizard() {
   const isDarkMode = useIsDarkMode();
+  const t = useT();
   const [mapDone, setMapDone]         = useState(false);
   const [origin, setOrigin]           = useState("");
   const [destination, setDestination] = useState("");
@@ -1344,9 +1354,9 @@ export default function Wizard() {
 
   const validateStep = () => {
     if (step === 0) {
-      if (!origin.trim()) { setErr("Please tell us where you are traveling from."); return false; }
-      if (!dateRange.from || !dateRange.to) { setErr("Please select your travel dates."); return false; }
-      if (!budget || Number(budget) <= 0)   { setErr("Please enter your total budget."); return false; }
+      if (!origin.trim()) { setErr(t("wizard.err.origin")); return false; }
+      if (!dateRange.from || !dateRange.to) { setErr(t("wizard.err.dates")); return false; }
+      if (!budget || Number(budget) <= 0)   { setErr(t("wizard.err.budget")); return false; }
     }
     setErr(""); return true;
   };
@@ -1431,7 +1441,7 @@ const handleSubmit = () => {
             >
               <GeneratingOverlay chars={streamChars} />
               <div style={{ fontSize: "0.8rem", color: "rgba(180,210,255,0.5)", marginTop: -8 }}>
-                You can browse while we finish generating your trip
+                {t("map.browseWhileGenerating")}
               </div>
             </motion.div>
           )}
@@ -1472,7 +1482,7 @@ const handleSubmit = () => {
         {/* Header */}
         <div style={styles.header}>
           <div style={styles.title}>📍 {destination}</div>
-          <div style={styles.subtitle}>Now let's fill in the details</div>
+          <div style={styles.subtitle}>{t("wizard.subtitle")}</div>
         </div>
 
         <StepDots step={step} />
@@ -1487,9 +1497,9 @@ const handleSubmit = () => {
               {step === 0 && (
                 <StepBox
                   onBack={handleBack}
-                  backLabel={destinations.length > 1 ? "← Edit Route" : "← Back to Map"}
+                  backLabel={destinations.length > 1 ? t("wizard.editRoute") : t("wizard.backToMap")}
                   onAltBack={destinations.length > 1 ? handleNewTrip : undefined}
-                  altBackLabel="🗺️ New Trip"
+                  altBackLabel={t("wizard.newTrip")}
                   onNext={handleNext} loading={loading} err={err || genError}
                 >
                   <StepDatesAndBudget
@@ -1636,6 +1646,7 @@ function StepDatesAndBudget({
   transportModes, setTransportModes, accommodationType, setAccommodationType, tripType, setTripType,
 }) {
   const isDarkMode = useIsDarkMode();
+  const { t, lang, locale } = useLanguage();
   const isMultiDestTrip = destinations.length > 1;
 
   // City palette state for painting mode
@@ -1757,9 +1768,9 @@ function StepDatesAndBudget({
   const equivalentLabel = (() => {
     if (!numBudget) return null;
     if (budgetType === "per_person" && numGroup > 1)
-      return `= ${currency} ${(numBudget * numGroup).toLocaleString()} total for ${numGroup} people`;
+      return t("step1.equivTotal", { amount: `${currency} ${(numBudget * numGroup).toLocaleString()}`, n: numGroup });
     if (budgetType === "total" && numGroup > 1)
-      return `= ${currency} ${(numBudget / numGroup).toLocaleString(undefined, { maximumFractionDigits: 0 })} per person`;
+      return t("step1.equivPerPerson", { amount: `${currency} ${(numBudget / numGroup).toLocaleString(undefined, { maximumFractionDigits: 0 })}` });
     return null;
   })();
 
@@ -1785,7 +1796,7 @@ function StepDatesAndBudget({
         .calendar-picker .rdp-caption_label { font-size: 0.95rem; padding-left: 10px; }
       `}</style>
 
-      <div style={styles.stepLabel}>Step 1 of 2</div>
+      <div style={styles.stepLabel}>{t("wizard.step1")}</div>
 
       {/* Route ordering — only shown for multi-destination trips */}
       {isMultiDestTrip && (
@@ -1796,7 +1807,7 @@ function StepDatesAndBudget({
         }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ ...styles.stepTitle, margin: 0 }}>🗺️ Trip Route</div>
+              <div style={{ ...styles.stepTitle, margin: 0 }}>{t("step1.route")}</div>
               <AnimatePresence>
                 {isOptimized && (
                   <motion.div
@@ -1812,11 +1823,11 @@ function StepDatesAndBudget({
                       borderRadius: 20, padding: "3px 10px",
                       fontSize: "0.72rem", fontWeight: 700,
                       color: isDarkMode ? "#7ee7d6" : "#0d6b5e",
-                      fontFamily: '"Pixelify Sans", sans-serif',
+                      fontFamily: "var(--font-display)",
                       letterSpacing: "0.03em",
                     }}
                   >
-                    ✓ Optimized
+                    {t("step1.optimized")}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1825,7 +1836,7 @@ function StepDatesAndBudget({
               type="button"
               onClick={handleOptimize}
               disabled={optimizing || !origin.trim()}
-              title={!origin.trim() ? "Fill in your departure city first" : "Sort by shortest travel distance from your origin"}
+              title={!origin.trim() ? t("step1.optimizeNeedOrigin") : t("step1.optimizeTitle")}
               style={{
                 display: "flex", alignItems: "center", gap: 6,
                 padding: "7px 14px", borderRadius: 8,
@@ -1835,11 +1846,11 @@ function StepDatesAndBudget({
                 cursor: optimizing || !origin.trim() ? "not-allowed" : "pointer",
                 opacity: !origin.trim() ? 0.5 : 1,
                 fontSize: "0.8rem", fontWeight: 700,
-                fontFamily: '"Pixelify Sans", sans-serif',
+                fontFamily: "var(--font-display)",
                 transition: "opacity 0.15s",
               }}
             >
-              {optimizing ? "⏳ Optimizing…" : "✨ Optimize Order"}
+              {optimizing ? t("step1.optimizing") : t("step1.optimize")}
             </button>
           </div>
           <Reorder.Group
@@ -1869,7 +1880,7 @@ function StepDatesAndBudget({
                     background: RANK_COLORS[i] ?? "#94a3b8",
                     display: "flex", alignItems: "center", justifyContent: "center",
                     fontSize: "0.78rem", fontWeight: 900, color: "#fff", flexShrink: 0,
-                    fontFamily: '"Pixelify Sans", sans-serif',
+                    fontFamily: "var(--font-display)",
                   }}>{i + 1}</div>
                   <span style={{ flex: 1, fontSize: "0.9rem", color: "var(--white)", fontWeight: 500 }}>{dest.name}</span>
                   <span style={{ color: "var(--text-muted)", fontSize: "1rem", opacity: 0.4 }}>⠿</span>
@@ -1878,7 +1889,7 @@ function StepDatesAndBudget({
             ))}
           </Reorder.Group>
           <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: -2 }}>
-            Optimize finds the shortest route from your departure city.
+            {t("step1.optimizeHint")}
           </div>
         </div>
       )}
@@ -1891,25 +1902,27 @@ function StepDatesAndBudget({
 
           {/* Origin */}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={styles.stepTitle}>Where are you traveling from?</div>
+            <div style={styles.stepTitle}>{t("step1.from")}</div>
             <LocationInput
               value={origin}
               onChange={setOrigin}
-              placeholder="e.g. Toronto, Canada"
+              placeholder={t("step1.fromPlaceholder")}
               inputStyle={{ ...styles.input, background: inputBg, border: panelBorder }}
               isDarkMode={isDarkMode}
             />
-            <div style={styles.stepHint}>Select a location from the dropdown to confirm.</div>
+            <div style={styles.stepHint}>{t("step1.fromHint")}</div>
           </div>
 
           {/* Transport mode — multi-select */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={styles.stepTitle}>How are you getting there?</div>
+            <div style={styles.stepTitle}>{t("step1.how")}</div>
             <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: -4 }}>
-              Select all that apply — e.g. fly there and rent a car locally
+              {t("step1.howHint")}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
-              {TRANSPORT_MODES.map(({ id, label, hint }) => {
+              {TRANSPORT_MODES.map(({ id }) => {
+                const label = t(`transport.${id}`);
+                const hint = t(`transport.${id}.hint`);
                 const sel = transportModes.includes(id);
                 const disabled = disabledModes.has(id);
                 return (
@@ -1927,7 +1940,7 @@ function StepDatesAndBudget({
                       });
                     }}
                     disabled={disabled}
-                    title={disabled ? "Not available for this route" : undefined}
+                    title={disabled ? t("step1.notAvailable") : undefined}
                     style={{
                       display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 3,
                       padding: "10px 12px", borderRadius: 10, textAlign: "left",
@@ -1944,11 +1957,11 @@ function StepDatesAndBudget({
                         fontSize: "0.65rem", color: "var(--cal-accent)", fontWeight: 900,
                       }}>✓</span>
                     )}
-                    <span style={{ fontSize: "0.9rem", fontWeight: sel ? 700 : 500, color: sel ? "var(--cal-accent-fg)" : "var(--white)", fontFamily: '"Pixelify Sans", sans-serif' }}>
+                    <span style={{ fontSize: "0.9rem", fontWeight: sel ? 700 : 500, color: sel ? "var(--cal-accent-fg)" : "var(--white)", fontFamily: "var(--font-display)" }}>
                       {label}
                     </span>
                     <span style={{ fontSize: "0.7rem", color: disabled ? "var(--text-muted)" : sel ? "var(--cal-accent)" : "var(--text-muted)" }}>
-                      {disabled ? "Not available for this route" : hint}
+                      {disabled ? t("step1.notAvailable") : hint}
                     </span>
                   </button>
                 );
@@ -1959,15 +1972,15 @@ function StepDatesAndBudget({
                 <span style={{ fontSize: "0.78rem", flexShrink: 0 }}>⚠️</span>
                 <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", lineHeight: 1.45 }}>
                   {disabledModes.size === 3
-                    ? "This route requires a flight — land & rail options are unavailable."
-                    : "Some options are unavailable for this route (no drive-on crossing)."}
+                    ? t("step1.flightOnly")
+                    : t("step1.someUnavailable")}
                 </span>
               </div>
             ) : (
               <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", borderRadius: 8, background: "rgba(56,189,248,0.07)", border: "1px solid rgba(56,189,248,0.18)" }}>
                 <span style={{ fontSize: "0.78rem" }}>ℹ️</span>
                 <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", lineHeight: 1.45 }}>
-                  All transport options are available for this route.
+                  {t("step1.allAvailable")}
                 </span>
               </div>
             )}
@@ -1975,9 +1988,11 @@ function StepDatesAndBudget({
 
           {/* Accommodation type */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={styles.stepTitle}>Where will you stay?</div>
+            <div style={styles.stepTitle}>{t("step1.stay")}</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
-              {ACCOMMODATION_TYPES.map(({ id, label, hint }) => {
+              {ACCOMMODATION_TYPES.map(({ id }) => {
+                const label = t(`accom.${id}`);
+                const hint = t(`accom.${id}.hint`);
                 const sel = accommodationType === id;
                 return (
                   <button
@@ -1993,7 +2008,7 @@ function StepDatesAndBudget({
                       transition: "all 0.15s",
                     }}
                   >
-                    <span style={{ fontSize: "0.9rem", fontWeight: sel ? 700 : 500, color: sel ? "var(--cal-accent-fg)" : "var(--white)", fontFamily: '"Pixelify Sans", sans-serif' }}>
+                    <span style={{ fontSize: "0.9rem", fontWeight: sel ? 700 : 500, color: sel ? "var(--cal-accent-fg)" : "var(--white)", fontFamily: "var(--font-display)" }}>
                       {label}
                     </span>
                     <span style={{ fontSize: "0.7rem", color: sel ? "var(--cal-accent)" : "var(--text-muted)" }}>
@@ -2012,11 +2027,11 @@ function StepDatesAndBudget({
 
           {/* Budget */}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={styles.stepTitle}>Budget</div>
+            <div style={styles.stepTitle}>{t("step1.budget")}</div>
             <div style={{ display: "flex", borderRadius: 10, overflow: "hidden", border: panelBorder }}>
               {[
-                { id: "per_person", label: "Per Person" },
-                { id: "total",      label: "Total for Group" },
+                { id: "per_person", label: t("step1.perPerson") },
+                { id: "total",      label: t("step1.totalGroup") },
               ].map(({ id, label }) => (
                 <button key={id} type="button" onClick={() => setBudgetType(id)} style={{
                   flex: 1, padding: "9px 6px",
@@ -2024,7 +2039,7 @@ function StepDatesAndBudget({
                   color: budgetType === id ? "#fff" : isDarkMode ? "rgba(255,255,255,0.5)" : "rgba(100,120,140,0.7)",
                   border: "none", cursor: "pointer",
                   fontSize: "0.8rem", fontWeight: 700,
-                  fontFamily: '"Pixelify Sans", sans-serif',
+                  fontFamily: "var(--font-display)",
                   transition: "background 0.2s, color 0.2s",
                 }}>{label}</button>
               ))}
@@ -2034,7 +2049,7 @@ function StepDatesAndBudget({
                 style={{ ...styles.input, background: inputBg, border: panelBorder, flex: "0 0 78px", padding: "12px 6px" }}
               >{CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
               <input type="number" min="1"
-                placeholder={budgetType === "per_person" ? "e.g. 1500" : "e.g. 3000"}
+                placeholder={budgetType === "per_person" ? t("step1.budgetPlaceholderPP") : t("step1.budgetPlaceholder")}
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
                 style={{ ...styles.input, background: inputBg, border: panelBorder, flex: 1 }}
@@ -2043,15 +2058,15 @@ function StepDatesAndBudget({
             {equivalentLabel && (
               <div style={{ fontSize: "0.78rem", color: "var(--cal-accent)", fontWeight: 600 }}>{equivalentLabel}</div>
             )}
-            <div style={styles.stepHint}>Hotels, food, activities, transport — all included</div>
+            <div style={styles.stepHint}>{t("step1.budgetHint")}</div>
           </div>
 
           {/* Trip type */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={styles.stepTitle}>Trip type</div>
+            <div style={styles.stepTitle}>{t("step1.tripType")}</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {TRIP_TYPES.map((tt) => (
-                <Tag key={tt.id} label={tt.label} selected={tripType === tt.id} onClick={() => handleTripTypeSelect(tt.id)} />
+                <Tag key={tt.id} label={t(`tripType.${tt.id}`)} selected={tripType === tt.id} onClick={() => handleTripTypeSelect(tt.id)} />
               ))}
             </div>
           </div>
@@ -2065,7 +2080,7 @@ function StepDatesAndBudget({
                 setGroupSize(next);
                 if (next === 1) setTripType("solo");
               }}>−</button>
-              <span style={{ fontSize: "1.5rem", fontFamily: '"Pixelify Sans", sans-serif', minWidth: 28, textAlign: "center" }}>{groupSize}</span>
+              <span style={{ fontSize: "1.5rem", fontFamily: "var(--font-display)", minWidth: 28, textAlign: "center" }}>{groupSize}</span>
               <button type="button" style={styles.counterBtn} onClick={() => {
                 const next = Math.min(20, groupSize + 1);
                 setGroupSize(next);
@@ -2078,13 +2093,13 @@ function StepDatesAndBudget({
 
         {/* ── RIGHT COLUMN: calendar ── */}
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={styles.stepTitle}>When are you traveling?</div>
+          <div style={styles.stepTitle}>{t("step1.when")}</div>
           {dateRange?.from && (
             <div style={{ fontSize: "0.82rem", color: "var(--cal-accent)", fontWeight: 600 }}>
-              📅 {formatDateRange(dateRange)}
+              📅 {formatDateRange(dateRange, t, locale)}
               {!autoDistribute && isMultiDestTrip && (
                 <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 400, marginLeft: 8 }}>
-                  — click or drag to paint
+                  {t("step1.paintHint")}
                 </span>
               )}
             </div>
@@ -2107,12 +2122,14 @@ function StepDatesAndBudget({
                 modifiersStyles={cityModifierStyles}
                 onDayClick={assignDayToActiveCity}
                 onDayMouseEnter={(day) => { if (isPainting.current) assignDayToActiveCity(day); }}
+                locale={lang === "ko" ? koLocale : undefined}
                 showOutsideDays
               />
             ) : (
               <DayPicker mode="range" selected={dateRange} onSelect={handleDateSelect}
                 month={calMonth} onMonthChange={setCalMonth}
                 disabled={{ before: new Date() }} showOutsideDays
+                locale={lang === "ko" ? koLocale : undefined}
               />
             )}
           </div>
@@ -2124,14 +2141,14 @@ function StepDatesAndBudget({
               paddingTop: 10, display: "flex", flexDirection: "column", gap: 8,
             }}>
               <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-                Day Distribution
+                {t("step1.dayDistribution")}
               </div>
 
               {/* Mode toggle */}
               <div style={{ display: "flex", borderRadius: 10, overflow: "hidden", border: isDarkMode ? "1px solid rgba(255,255,255,0.12)" : "1px solid rgba(168,207,223,0.35)" }}>
                 {[
-                  { id: true,  label: "✨ Agent decides" },
-                  { id: false, label: "📅 My schedule" },
+                  { id: true,  label: t("step1.agentDecides") },
+                  { id: false, label: t("step1.mySchedule") },
                 ].map(({ id, label }) => (
                   <button key={String(id)} type="button" onClick={() => setAutoDistribute(id)} style={{
                     flex: 1, padding: "8px 6px",
@@ -2139,7 +2156,7 @@ function StepDatesAndBudget({
                     color: autoDistribute === id ? "#fff" : isDarkMode ? "rgba(255,255,255,0.5)" : "rgba(100,120,140,0.7)",
                     border: "none", cursor: "pointer",
                     fontSize: "0.82rem", fontWeight: 700,
-                    fontFamily: '"Pixelify Sans", sans-serif',
+                    fontFamily: "var(--font-display)",
                     transition: "background 0.2s, color 0.2s",
                   }}>{label}</button>
                 ))}
@@ -2153,7 +2170,7 @@ function StepDatesAndBudget({
                   border: isDarkMode ? "1px solid rgba(13,148,136,0.2)" : "1px solid rgba(13,148,136,0.15)",
                 }}>
                   <span style={{ fontSize: "1rem" }}>✨</span>
-                  <span>The agent will optimally distribute <strong style={{ color: "var(--white)" }}>{tripNights === 0 ? "1 day" : `${tripNights} night${tripNights !== 1 ? "s" : ""}`}</strong> across {destinations.length} cities.</span>
+                  <span>{t("step1.agentWillDistribute", { duration: t("dates.duration", { nights: tripNights }), cities: destinations.length })}</span>
                 </div>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -2171,7 +2188,7 @@ function StepDatesAndBudget({
                           border: `2px solid ${color}`,
                           color: isActive ? "#fff" : (isDarkMode ? "rgba(255,255,255,0.78)" : "rgba(50,70,90,0.85)"),
                           cursor: "pointer", fontWeight: 700, fontSize: "0.8rem",
-                          fontFamily: '"Pixelify Sans", sans-serif', transition: "all 0.15s",
+                          fontFamily: "var(--font-display)", transition: "all 0.15s",
                         }}>
                           <span style={{
                             width: 8, height: 8, borderRadius: "50%", flexShrink: 0, display: "inline-block",
@@ -2183,13 +2200,13 @@ function StepDatesAndBudget({
                             background: isActive ? "rgba(255,255,255,0.2)" : `${color}30`,
                             color: isActive ? "#fff" : color,
                             fontSize: "0.68rem", fontWeight: 900,
-                          }}>{count}n</span>
+                          }}>{t("step1.nightsShort", { n: count })}</span>
                         </button>
                       );
                     })}
                   </div>
                   <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                    Select a city, then <strong style={{ color: "var(--white)" }}>click or drag</strong> days in the calendar above
+                    {t("step1.paintInstruction")}
                   </div>
                 </div>
               )}
@@ -2208,18 +2225,14 @@ function StepDatesAndBudget({
                   >
                     <span style={{ fontSize: "0.85rem", flexShrink: 0, marginTop: 1 }}>⚠️</span>
                     <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.55 }}>
-                      <span style={{ fontWeight: 700, color: "#f59e0b" }}>
-                        {tripDays} day{tripDays !== 1 ? "s" : ""} for {destinations.length} cities is too rushed.
-                      </span>{" "}
-                      Recommend at least{" "}
-                      <span style={{ fontWeight: 700, color: "var(--white)" }}>
-                        {destinations.length * minDaysPerCity} days
-                      </span>{" "}
-                      ({destinations.length} × {minDaysPerCity} min), ideally{" "}
-                      <span style={{ fontWeight: 700, color: "var(--white)" }}>
-                        {destinations.length * idealDaysPerCity} days
-                      </span>{" "}
-                      ({destinations.length} × {idealDaysPerCity} days per city).
+                      {t("step1.paceWarn", {
+                        days: tripDays,
+                        cities: destinations.length,
+                        minTotal: destinations.length * minDaysPerCity,
+                        min: minDaysPerCity,
+                        idealTotal: destinations.length * idealDaysPerCity,
+                        ideal: idealDaysPerCity,
+                      })}
                     </span>
                   </motion.div>
                 )}
@@ -2241,6 +2254,7 @@ function StepPreferencesAndDetails({
   topBudgets, setTopBudgets, topVibes, setTopVibes, notes, setNotes,
 }) {
   const isDarkMode = useIsDarkMode();
+  const t = useT();
 
   const toggleVibe = (id) =>
     setTopVibes(prev =>
@@ -2249,13 +2263,13 @@ function StepPreferencesAndDetails({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 6 }}>
-      <div style={styles.stepLabel}>Step 2 of 2</div>
+      <div style={styles.stepLabel}>{t("wizard.step2")}</div>
 
       {/* Budget priority */}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div>
-          <div style={styles.stepTitle}>What's your top 3 investments?</div>
-          <div style={styles.stepHint}>Pick up to 3 — these get the largest budget share</div>
+          <div style={styles.stepTitle}>{t("step2.investTitle")}</div>
+          <div style={styles.stepHint}>{t("step2.investHint")}</div>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
           {BUDGET_ITEMS.map(item => {
@@ -2284,8 +2298,8 @@ function StepPreferencesAndDetails({
               >
                 {/* Icon on its own line so long words ("Accommodation") get the
                     full cell width on narrow phones instead of breaking mid-word. */}
-                <span style={{ display: "block", marginBottom: 2 }}>{item.label.split(" ")[0]}</span>
-                {item.label.split(" ").slice(1).join(" ")}
+                <span style={{ display: "block", marginBottom: 2 }}>{t(`budgetItem.${item.id}`).split(" ")[0]}</span>
+                {t(`budgetItem.${item.id}`).split(" ").slice(1).join(" ")}
               </button>
             );
           })}
@@ -2295,8 +2309,8 @@ function StepPreferencesAndDetails({
       {/* Trip vibe */}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div>
-          <div style={styles.stepTitle}>What's your travel style?</div>
-          <div style={styles.stepHint}>Pick up to 3</div>
+          <div style={styles.stepTitle}>{t("step2.styleTitle")}</div>
+          <div style={styles.stepHint}>{t("step2.styleHint")}</div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {VIBE_ITEMS.map(item => {
@@ -2316,7 +2330,7 @@ function StepPreferencesAndDetails({
                   transition: "all 0.15s",
                 }}
               >
-                {item.label}
+                {t(`vibe.${item.id}`)}
               </button>
             );
           })}
@@ -2326,11 +2340,11 @@ function StepPreferencesAndDetails({
       {/* Notes */}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div>
-          <div style={styles.stepTitle}>Anything specific you want to do?</div>
-          <div style={styles.stepHint}>Restaurants, landmarks, dietary needs, accessibility…</div>
+          <div style={styles.stepTitle}>{t("step2.notesTitle")}</div>
+          <div style={styles.stepHint}>{t("step2.notesHint")}</div>
         </div>
         <textarea
-          placeholder="e.g. I love sushi, want to visit temples, need wheelchair access…"
+          placeholder={t("step2.notesPlaceholder")}
           value={notes} onChange={(e) => setNotes(e.target.value)}
           style={styles.textarea} rows={3}
         />
@@ -2356,16 +2370,12 @@ function CloudSVG({ size = 40, color = "currentColor" }) {
 }
 
 function CityLoadingOverlay() {
-  const msgs = [
-    "Scouting the top cities...",
-    "Reading travel guides...",
-    "Checking local hotspots...",
-    "Almost there...",
-  ];
+  const t = useT();
+  const msgs = [0, 1, 2, 3].map((i) => t(`cityLoading.${i}`));
   const [msgIdx, setMsgIdx] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setMsgIdx((i) => (i + 1) % msgs.length), 2200);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setMsgIdx((i) => (i + 1) % msgs.length), 2200);
+    return () => clearInterval(timer);
   }, []);
 
   return (
@@ -2444,29 +2454,25 @@ function CityLoadingOverlay() {
 }
 
 function GeneratingOverlay({ chars = 0 }) {
-  const msgs = [
-    "Charting your flight path...",
-    "Researching the best hotels for you...",
-    "Mapping your day-by-day adventure...",
-    "Discovering top restaurants & cafés...",
-    "Estimating your travel budget...",
-    "Finding hidden local gems...",
-    "Your perfect trip is almost ready...",
-  ];
+  const { t, lang } = useLanguage();
+  const msgs = [0, 1, 2, 3, 4, 5, 6].map((i) => t(`genLoading.${i}`));
   const [msgIdx, setMsgIdx] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setMsgIdx((i) => (i + 1) % msgs.length), 2800);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setMsgIdx((i) => (i + 1) % msgs.length), 2800);
+    return () => clearInterval(timer);
   }, []);
 
-  const pct = Math.min(98, Math.round((chars / 8000) * 100));
+  // Korean JSON is shorter than English for the same plan (denser script),
+  // so expect fewer streamed characters before completion.
+  const expectedChars = lang === "ko" ? 5500 : 8000;
+  const pct = Math.min(98, Math.round((chars / expectedChars) * 100));
 
   const STEPS = [
-    { icon: "🏨", label: "Hotels" },
-    { icon: "🎭", label: "Activities" },
-    { icon: "🍽️", label: "Food" },
-    { icon: "🗺️", label: "Routes" },
-    { icon: "💰", label: "Budget" },
+    { icon: "🏨", label: t("genStep.hotels") },
+    { icon: "🎭", label: t("genStep.activities") },
+    { icon: "🍽️", label: t("genStep.food") },
+    { icon: "🗺️", label: t("genStep.routes") },
+    { icon: "💰", label: t("genStep.budget") },
   ];
   const activeStep = Math.min(STEPS.length - 1, Math.floor((pct / 98) * STEPS.length));
 
@@ -2474,9 +2480,19 @@ function GeneratingOverlay({ chars = 0 }) {
   const R = SIZE / 2 - 8;
   const CIRC = 2 * Math.PI * R;
   const dashOffset = chars > 0 ? CIRC * (1 - pct / 100) : CIRC;
+  // Shrink the contents with the circle on narrow phones (circle = 100vw - 32px).
+  const [viewportW, setViewportW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const contentScale = Math.min(1, (viewportW - 32) / SIZE);
 
   return (
-    <div style={{ position: "relative", width: SIZE, height: SIZE }}>
+    // Fits narrow phones: the ring's SVG scales through its viewBox, so the
+    // body and the ring always share one square box and stay concentric.
+    <div style={{ position: "relative", width: `min(${SIZE}px, calc(100vw - 32px))`, aspectRatio: "1 / 1", flexShrink: 0 }}>
 
       {/* Circle body */}
       <div style={{
@@ -2487,9 +2503,12 @@ function GeneratingOverlay({ chars = 0 }) {
         border: "1.5px solid var(--border-col)",
         boxShadow: "0 8px 32px rgba(0,0,0,0.3)",
         overflow: "hidden",
-        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-        gap: 16,
+        display: "flex", alignItems: "center", justifyContent: "center",
       }}>
+       <div style={{
+         display: "flex", flexDirection: "column", alignItems: "center", gap: 16,
+         transform: contentScale < 1 ? `scale(${contentScale})` : undefined,
+       }}>
 
         {/* Sky scene: floating clouds + airplane */}
         <div style={{ position: "relative", width: 120, height: 120, display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -2549,7 +2568,7 @@ function GeneratingOverlay({ chars = 0 }) {
           initial={{ opacity: 0, scale: 0.8 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.3 }}
-          style={{ fontSize: "2.2rem", fontWeight: 800, fontFamily: '"Pixelify Sans", sans-serif', color: "var(--cal-accent)", lineHeight: 1, marginTop: -4 }}
+          style={{ fontSize: "2.2rem", fontWeight: 800, fontFamily: "var(--font-display)", color: "var(--cal-accent)", lineHeight: 1, marginTop: -4 }}
         >
           {chars > 0 ? `${pct}%` : "—"}
         </motion.div>
@@ -2591,11 +2610,12 @@ function GeneratingOverlay({ chars = 0 }) {
           })}
         </div>
 
+       </div>
       </div>
 
       {/* SVG arc progress ring */}
       <svg
-        width={SIZE} height={SIZE}
+        width="100%" height="100%"
         viewBox={`0 0 ${SIZE} ${SIZE}`}
         style={{ position: "absolute", inset: 0, zIndex: 3, transform: "rotate(-90deg)", pointerEvents: "none" }}
       >
@@ -2627,6 +2647,10 @@ const mapStyles = {
     display: "flex", justifyContent: "center",
     padding: "64px 16px 0", pointerEvents: "none",
   },
+  topOverlayCentered: {
+    bottom: 0, alignItems: "safe center",
+    padding: "64px 16px max(96px, env(safe-area-inset-bottom, 96px))",
+  },
   titleCard: {
     backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)",
     borderRadius: 20, padding: "20px 24px 16px",
@@ -2634,7 +2658,7 @@ const mapStyles = {
     display: "flex", flexDirection: "column", gap: 6, pointerEvents: "all",
   },
   appName: { fontSize: "0.8rem", fontWeight: 700, color: "var(--cal-accent)", textTransform: "uppercase", letterSpacing: "0.1em" },
-  heroTitle: { fontSize: "1.9rem", fontWeight: 900, fontFamily: '"Pixelify Sans", sans-serif', lineHeight: 1.2 },
+  heroTitle: { fontSize: "1.9rem", fontWeight: 900, fontFamily: "var(--font-display)", lineHeight: 1.2 },
   heroHint: { fontSize: "0.82rem", marginBottom: 6 },
   searchWrap: { position: "relative", width: "100%" },
   searchRow: { display: "flex", alignItems: "center", gap: 8, borderRadius: 12, padding: "0 14px" },
@@ -2671,7 +2695,7 @@ const mapStyles = {
   ctaBtn: {
     padding: "14px 36px", background: "var(--cal-accent)", color: "#fff",
     border: "none", borderRadius: 14, fontSize: "1.1rem", fontWeight: 700,
-    fontFamily: '"Pixelify Sans", sans-serif', cursor: "pointer",
+    fontFamily: "var(--font-display)", cursor: "pointer",
     pointerEvents: "all", boxShadow: "0 4px 24px rgba(13,148,136,0.5)", letterSpacing: "0.02em",
   },
   recommendBtn: {
@@ -2694,7 +2718,7 @@ const mapStyles = {
   cityInfoCard: {
     borderTop: "1px solid rgba(255,255,255,0.12)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6,
   },
-  cityInfoHeader: { fontFamily: '"Pixelify Sans", sans-serif', fontSize: "1.2rem", fontWeight: 700 },
+  cityInfoHeader: { fontFamily: "var(--font-display)", fontSize: "1.2rem", fontWeight: 700 },
   cityInfoStyle: { color: "#7ee7d6", fontSize: "0.88rem", marginBottom: 2 },
   cityBulletRow: { display: "flex", alignItems: "flex-start", gap: 8 },
   cityBulletIcon: { fontSize: "0.95rem", flexShrink: 0, marginTop: 1 },
@@ -2718,14 +2742,14 @@ content: {
   flexShrink: 0,
 },
   header: { textAlign: "center", width: "100%", flexShrink: 0 },
-  title: { fontSize: "1.8rem", fontWeight: 900, fontFamily: '"Pixelify Sans", sans-serif', color: "var(--white)" },
+  title: { fontSize: "1.8rem", fontWeight: 900, fontFamily: "var(--font-display)", color: "var(--white)" },
   subtitle: { fontSize: "0.9rem", color: "var(--text-muted)", marginTop: 2 },
   dots: { display: "flex", gap: 6, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   dot: { height: 8, borderRadius: 4, transition: "all 0.3s ease" },
   // cardWrap grows to fill remaining height so StepBox gets the space it needs
   cardWrap: { width: "100%", minHeight: 0, overflow: "visible", marginBottom: 8 },
   stepLabel: { fontSize: "0.73rem", color: "var(--cal-accent)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em" },
-  stepTitle: { fontSize: "1.1rem", fontWeight: 700, fontFamily: '"Pixelify Sans", sans-serif', color: "var(--white)" },
+  stepTitle: { fontSize: "1.1rem", fontWeight: 700, fontFamily: "var(--font-display)", color: "var(--white)" },
   stepHint:  { fontSize: "0.83rem", color: "var(--text-muted)", marginTop: -6 },
   input: {
     width: "100%", padding: "12px 14px", borderRadius: 10,
@@ -2736,7 +2760,7 @@ content: {
   dateDisplayBtn: {
     width: "100%", padding: "12px 14px", borderRadius: 10,
     color: "var(--white)", fontSize: "0.92rem", textAlign: "left",
-    cursor: "pointer", fontFamily: '"Pixelify Sans", sans-serif',
+    cursor: "pointer", fontFamily: "var(--font-display)",
   },
   calCard: { borderRadius: 12, padding: 4, marginTop: 2 },
   tagGrid: { display: "flex", flexWrap: "wrap", gap: 8 },
@@ -2762,20 +2786,20 @@ content: {
     resize: "vertical", outline: "none", boxSizing: "border-box", lineHeight: 1.6,
   },
   readyBox: { background: "rgba(13,148,136,0.1)", border: "1px solid var(--cal-accent)", borderRadius: 12, padding: "14px 18px" },
-  readyTitle: { fontSize: "1rem", fontWeight: 700, fontFamily: '"Pixelify Sans", sans-serif', color: "var(--cal-accent-fg)", marginBottom: 5 },
+  readyTitle: { fontSize: "1rem", fontWeight: 700, fontFamily: "var(--font-display)", color: "var(--cal-accent-fg)", marginBottom: 5 },
   readyText: { fontSize: "0.88rem", color: "var(--text-muted)", lineHeight: 1.6 },
   backBtn: {
     padding: "13px 26px", borderRadius: 12,
     border: "1px solid var(--border-col)", background: "transparent",
     color: "var(--white)", fontSize: "1rem", cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif', flexShrink: 0,
+    fontFamily: "var(--font-display)", flexShrink: 0,
     transition: "background 0.2s, border-color 0.2s",
   },
   nextBtn: {
     padding: "13px 30px", borderRadius: 12, border: "none",
     background: "var(--cal-accent)", color: "#fff",
     fontSize: "1rem", fontWeight: 700, cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     display: "flex", alignItems: "center", gap: 8, flexShrink: 0,
     boxShadow: "0 4px 18px rgba(13,148,136,0.4)",
   },
@@ -2783,7 +2807,7 @@ content: {
     padding: "15px 40px", borderRadius: 14, border: "none",
     background: "linear-gradient(135deg, #0d9488 0%, #0891b2 100%)",
     color: "#fff", fontSize: "1.1rem", fontWeight: 700, cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     display: "flex", alignItems: "center", gap: 10,
     boxShadow: "0 6px 24px rgba(13,148,136,0.5)",
     letterSpacing: "0.02em",

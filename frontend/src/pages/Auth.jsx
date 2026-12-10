@@ -3,10 +3,12 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../contexts/AuthContext";
 import api from "../api";
+import { useT } from "../i18n/LanguageContext";
 
 export default function Auth() {
   const { login, isLoggedIn, getSavedUsername } = useAuth();
   const navigate = useNavigate();
+  const tr = useT();
   const location = useLocation();
   const returnTo = location.state?.returnTo || "/";
   const [tab, setTab] = useState("login");
@@ -42,7 +44,7 @@ export default function Auth() {
       login(res.data.access_token, { username: res.data.username, email: res.data.email }, form.remember);
       navigate(returnTo, { replace: true });
     } catch (e) {
-      setErr(e?.response?.data?.detail || "Something went wrong.");
+      setErr(e?.response?.data?.detail || tr("auth.genericError"));
     } finally {
       setLoading(false);
     }
@@ -87,8 +89,8 @@ export default function Auth() {
         {/* Logo / brand */}
         <div style={{ textAlign: "center", marginBottom: 28 }}>
           <div style={{ fontSize: 32, marginBottom: 6 }}>✈️</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: "var(--white)" }}>Travel Planner</div>
-          <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>Your AI trip assistant</div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: "var(--white)" }}>{tr("auth.appName")}</div>
+          <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>{tr("auth.tagline")}</div>
         </div>
 
         {/* Tab switcher */}
@@ -117,7 +119,7 @@ export default function Auth() {
                 color: tab === t ? "#fff" : "var(--text-muted)",
               }}
             >
-              {t === "login" ? "Sign In" : "Register"}
+              {t === "login" ? tr("auth.signIn") : tr("auth.register")}
             </button>
           ))}
         </div>
@@ -133,7 +135,7 @@ export default function Auth() {
               style={{ display: "flex", flexDirection: "column", gap: 16 }}
             >
               <div>
-                <label style={labelStyle}>Username</label>
+                <label style={labelStyle}>{tr("auth.username")}</label>
                 <input
                   style={inputStyle}
                   value={form.username}
@@ -146,7 +148,7 @@ export default function Auth() {
 
               {tab === "register" && (
                 <div>
-                  <label style={labelStyle}>Email</label>
+                  <label style={labelStyle}>{tr("auth.email")}</label>
                   <input
                     style={inputStyle}
                     type="email"
@@ -160,13 +162,13 @@ export default function Auth() {
               )}
 
               <div>
-                <label style={labelStyle}>Password</label>
+                <label style={labelStyle}>{tr("auth.password")}</label>
                 <input
                   style={inputStyle}
                   type="password"
                   value={form.password}
                   onChange={(e) => set("password", e.target.value)}
-                  placeholder={tab === "register" ? "At least 6 characters" : "••••••••"}
+                  placeholder={tab === "register" ? tr("auth.passwordHint") : "••••••••"}
                   autoComplete={tab === "login" ? "current-password" : "new-password"}
                   required
                 />
@@ -181,7 +183,7 @@ export default function Auth() {
               onChange={(e) => set("remember", e.target.checked)}
               style={{ accentColor: "var(--cal-accent)", width: 15, height: 15 }}
             />
-            Remember me
+            {tr("auth.rememberMe")}
           </label>
 
           {err && (
@@ -213,7 +215,7 @@ export default function Auth() {
               marginTop: 4,
             }}
           >
-            {loading ? "Please wait…" : tab === "login" ? "Sign In" : "Create Account"}
+            {loading ? tr("auth.wait") : tab === "login" ? tr("auth.signIn") : tr("auth.createAccount")}
           </button>
         </form>
       </motion.div>

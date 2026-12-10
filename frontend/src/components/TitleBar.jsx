@@ -4,6 +4,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function TitleBar() {
   const { isDark, toggle } = useTheme();
@@ -11,6 +12,7 @@ export default function TitleBar() {
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
+  const { t, toggle: toggleLang } = useLanguage();
   const hasElectronWindowControls = typeof window !== "undefined" && Boolean(window.electron);
 
   const handleMinimize = () => { if (hasElectronWindowControls) window.electron.minimize(); };
@@ -31,11 +33,12 @@ export default function TitleBar() {
       }}>
 
         {/* Left: theme toggle */}
-        <div style={{ ...noDrag, paddingLeft: 12 }}>
+        <div style={{ ...noDrag, paddingLeft: 12, display: "flex", gap: 8 }}>
           <button
             type="button"
             onClick={toggle}
-            title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            title={isDark ? t("titlebar.toLight") : t("titlebar.toDark")}
+            aria-label={isDark ? t("titlebar.toLight") : t("titlebar.toDark")}
             style={{
               ...styles.themeBtn,
               padding: isMobile ? "10px 10px" : "10px 14px",
@@ -45,8 +48,24 @@ export default function TitleBar() {
           >
             {isDark ? "☀️" : "🌙"}
             {!isMobile && (
-              <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{isDark ? "Light" : "Dark"}</span>
+              <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{isDark ? t("titlebar.light") : t("titlebar.dark")}</span>
             )}
+          </button>
+          {/* Language toggle — labelled with the language you'd switch TO */}
+          <button
+            type="button"
+            onClick={toggleLang}
+            title={t("titlebar.langSwitch")}
+            aria-label={t("titlebar.langSwitch")}
+            style={{
+              ...styles.themeBtn,
+              padding: isMobile ? "10px 12px" : "10px 14px",
+              gap: 6,
+              minHeight: 44,
+            }}
+          >
+            <span aria-hidden="true">🌐</span>
+            <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{t("titlebar.langShort")}</span>
           </button>
         </div>
 
@@ -56,34 +75,29 @@ export default function TitleBar() {
         {/* Right: auth + window controls */}
         <div style={{ ...noDrag, display: "flex", alignItems: "center", gap: 8, paddingRight: 8 }}>
           {isLoggedIn ? (
-            <button type="button" onClick={() => navigate("/my-trips")} style={{ ...styles.authBtn, width: isMobile ? 44 : 36, height: isMobile ? 44 : 36 }} title="My Trips" aria-label="My Trips">
+            <button type="button" onClick={() => navigate("/my-trips")} style={{ ...styles.authBtn, width: isMobile ? 44 : 36, height: isMobile ? 44 : 36 }} title={t("titlebar.myTrips")} aria-label={t("titlebar.myTrips")}>
               {user?.username?.slice(0, 1).toUpperCase() || "U"}
             </button>
           ) : (
             <button type="button" onClick={() => {
-              // If user is on /plan, preserve plan+prefs so they survive the auth redirect
-              if (location.pathname === "/plan") {
-                try {
-                  if (location.state?.plan)        sessionStorage.setItem("pendingPlan",  JSON.stringify(location.state.plan));
-                  if (location.state?.preferences) sessionStorage.setItem("pendingPrefs", JSON.stringify(location.state.preferences));
-                } catch { /* ignore quota errors */ }
-              }
+              // TripPlan keeps the open plan in sessionStorage, so returning to
+              // the same page after signing in brings it back.
               navigate("/auth", { state: { returnTo: location.pathname } });
             }} style={{
               ...styles.authBtnOutline,
               padding: isMobile ? "6px 14px" : "6px 18px",
               fontSize: isMobile ? 13 : 14,
             }}>
-              Sign In
+              {t("titlebar.signIn")}
             </button>
           )}
 
           {hasElectronWindowControls ? (
             <div style={{ display: "flex", alignItems: "stretch" }}>
-              <button type="button" style={styles.winBtn} onClick={handleMinimize} title="Minimize" aria-label="Minimize">
+              <button type="button" style={styles.winBtn} onClick={handleMinimize} title={t("titlebar.minimize")} aria-label={t("titlebar.minimize")}>
                 <img src={shrinkIcon} alt="" style={styles.icon} />
               </button>
-              <button type="button" style={styles.winBtn} onClick={handleClose} title="Close" aria-label="Close">
+              <button type="button" style={styles.winBtn} onClick={handleClose} title={t("titlebar.close")} aria-label={t("titlebar.close")}>
                 <img src={closeIcon} alt="" style={styles.icon} />
               </button>
             </div>
@@ -127,7 +141,7 @@ const styles = {
     color: "var(--white)",
     cursor: "pointer",
     fontSize: "1rem",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     fontWeight: 600,
     whiteSpace: "nowrap",
     boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
@@ -157,7 +171,7 @@ const styles = {
     fontSize: 14,
     fontWeight: 700,
     cursor: "pointer",
-    fontFamily: '"Pixelify Sans", sans-serif',
+    fontFamily: "var(--font-display)",
     letterSpacing: "0.02em",
     boxShadow: "0 2px 10px rgba(13,148,136,0.35)",
     transition: "background 0.2s, box-shadow 0.2s",

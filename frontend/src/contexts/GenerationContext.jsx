@@ -1,16 +1,21 @@
 import { createContext, useContext, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getBaseUrl } from "../api";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const GenerationContext = createContext(null);
 
 export function GenerationProvider({ children }) {
   const navigate = useNavigate();
+  const { lang, t } = useLanguage();
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamChars, setStreamChars]   = useState(0);
   const [genError, setGenError]         = useState("");
 
-  const startGeneration = async (payload) => {
+  const startGeneration = async (rawPayload) => {
+    // The plan's text (descriptions, tips, itinerary) is written by the model in
+    // the UI language; it's stored with the prefs so saved/shared trips keep it.
+    const payload = { ...rawPayload, language: lang };
     setGenError("");
     setStreamChars(0);
     setIsGenerating(true);
@@ -22,7 +27,7 @@ export function GenerationProvider({ children }) {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || `Server error ${res.status}`);
+        throw new Error(body.detail || t("gen.serverError", { status: res.status }));
       }
       const reader  = res.body.getReader();
       const decoder = new TextDecoder();
@@ -46,7 +51,7 @@ export function GenerationProvider({ children }) {
         }
       }
     } catch (e) {
-      setGenError(e?.message || "Failed to generate trip plan.");
+      setGenError(e?.message || t("gen.failed"));
     } finally {
       setIsGenerating(false);
     }

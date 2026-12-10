@@ -3,6 +3,7 @@ import { AnimatePresence } from "framer-motion";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { AuthProvider } from "./contexts/AuthContext";
 import { GenerationProvider } from "./contexts/GenerationContext";
+import { LanguageProvider } from "./i18n/LanguageContext";
 import TitleBar from "./components/TitleBar";
 import PageTransition from "./components/PageTransition";
 import Wizard from "./pages/Wizard";
@@ -32,12 +33,14 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <LanguageProvider>
         <ThemeProvider>
           <GenerationProvider>
             <TitleBar />
             <AnimatedRoutes />
           </GenerationProvider>
         </ThemeProvider>
+        </LanguageProvider>
       </AuthProvider>
     </BrowserRouter>
   );

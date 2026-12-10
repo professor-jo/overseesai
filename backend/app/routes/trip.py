@@ -31,6 +31,13 @@ class TripPreferences(BaseModel):
     transport_mode: str = "flight"
     accommodation_type: str = "hotel"
     additional_notes: Optional[str] = None
+    # Multi-city trips. Without these declared, pydantic silently dropped them
+    # and the multi-city prompt never ran.
+    destinations: List[str] = Field(default_factory=list)
+    auto_distribute_days: bool = True
+    day_assignments: Optional[List[str]] = None
+    # UI language: "en" or "ko". Text in the plan is written in this language.
+    language: str = "en"
 
     def model_post_init(self, __context: object) -> None:
         # If caller sent only the legacy transport_mode string, promote it to list
@@ -44,6 +51,7 @@ class TripPreferences(BaseModel):
 class CityRecommendationsRequest(BaseModel):
     country: str
     limit: int = 5
+    language: str = "en"
 
 
 
@@ -60,8 +68,8 @@ async def create_trip_plan(prefs: TripPreferences) -> Dict[str, Any]:
         end = date.fromisoformat(prefs.end_date)
     except ValueError:
         raise HTTPException(status_code=400, detail="Travel dates must use YYYY-MM-DD format.")
-    if end <= start:
-        raise HTTPException(status_code=400, detail="End date must be after start date.")
+    if end < start:  # same-day trips (end == start) are allowed
+        raise HTTPException(status_code=400, detail="End date must be on or after start date.")
     if prefs.budget <= 0:
         raise HTTPException(status_code=400, detail="Budget must be greater than 0.")
 
@@ -88,8 +96,8 @@ async def stream_trip_plan(prefs: TripPreferences) -> StreamingResponse:
         end = date.fromisoformat(prefs.end_date)
     except ValueError:
         raise HTTPException(status_code=400, detail="Travel dates must use YYYY-MM-DD format.")
-    if end <= start:
-        raise HTTPException(status_code=400, detail="End date must be after start date.")
+    if end < start:  # same-day trips (end == start) are allowed
+        raise HTTPException(status_code=400, detail="End date must be on or after start date.")
     if prefs.budget <= 0:
         raise HTTPException(status_code=400, detail="Budget must be greater than 0.")
 
@@ -130,7 +138,7 @@ async def recommend_cities(payload: CityRecommendationsRequest) -> Dict[str, Any
     try:
         if not hasattr(llm, "generate_city_recommendations"):
             raise RuntimeError("City recommendation feature is unavailable. Please update backend/app/services/llm.py and restart the server.")
-        return llm.generate_city_recommendations(payload.country.strip(), payload.limit)
+        return llm.generate_city_recommendations(payload.country.strip(), payload.limit, payload.language)
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:

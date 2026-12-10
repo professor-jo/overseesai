@@ -1,0 +1,23 @@
+/*
+ * Korean fonts (both SIL Open Font License 1.1, bundled from npm):
+ *
+ * - Galmuri11 — a Korean pixel font that pairs with Pixelify Sans. Limited to
+ *   Hangul via unicode-range, so Latin text keeps Pixelify Sans and the file
+ *   is only downloaded when Korean text is actually on screen.
+ * - Pretendard — body text in Korean mode (see index.css :lang(ko)); its
+ *   dynamic-subset build downloads only the glyph ranges a page uses.
+ */
+@font-face {
+  font-family: "Galmuri11";
+  src: url("../node_modules/galmuri/dist/Galmuri11.woff2") format("woff2");
+  font-weight: 400 599;
+  font-display: swap;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF;
+}
+@font-face {
+  font-family: "Galmuri11";
+  src: url("../node_modules/galmuri/dist/Galmuri11-Bold.woff2") format("woff2");
+  font-weight: 600 900;
+  font-display: swap;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF;
+}

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx as _httpx
 from openai import OpenAI
@@ -570,8 +571,11 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
         "not a generic travel tip. Reference a real neighbourhood, market, transit line, local habit, or insider trick that only ",
         "someone who has lived there for years would know. Make it feel personal and place-specific. One sentence, vivid and actionable.",
     ]
+    parts.append(_money_text_rule())
+    parts.append(_language_rule(preferences.get("language"), destinations or [destination]))
     instructions = "".join(parts)
 
+    home_currency = preferences.get("home_currency") or currency
     user_input = (
         f"DESTINATION: {destination}\n"
         f"TRAVEL DATES: {start_date} to {end_date} ({nights} night{'s' if nights != 1 else ''}{' — single-day trip, no overnight stays' if nights == 0 else ''})\n"
@@ -583,7 +587,10 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
         f"TRIP TYPE: {trip_type}\n"
         f"GROUP SIZE: {group_size} person(s)\n"
         f"TRANSPORT MODES: {', '.join(transport_modes)} (from {origin} to {destination})\n"
-        f"ADDITIONAL NOTES: {additional_notes or 'None'}\n\n"
+        f"ADDITIONAL NOTES: {additional_notes or 'None'}\n"
+        f"TRAVELER'S HOME CURRENCY: {home_currency} (output every amount in {currency} anyway; "
+        f"amounts are converted to {home_currency} afterwards. currency_note should compare "
+        f"{home_currency} with the destination's local currency.)\n\n"
         "Generate a complete trip plan as JSON. Use EFFECTIVE TOTAL BUDGET for hotels/activities/food/shopping allocations. "
         "transport_total MUST be derived from the transport pricing rules (midpoint of international range + local), not from the budget percentage.\n"
         "For each non-transport category, set _total to the realistic midpoint and _range.min/max as follows:\n"
@@ -597,6 +604,64 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
     return instructions, user_input
 
 
+
+# ─── Language & money-in-text helpers ────────────────────────────────────────
+# 1,200 or 1200 or 12.50 — a comma only counts as a thousands separator.
+_NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+_MONEY_TOKEN = re.compile(r"\[\[\s*USD\s*" + _NUM + r"\s*\]\]")
+# A bare "$12" / "$1,200" / "USD 12" the model wrote despite instructions.
+# Lookbehind skips prefixed dollars like "HK$" or "S$", which aren't USD.
+_BARE_USD = re.compile(r"(?<![A-Za-z])(?:US)?\$\s?" + _NUM + r"|\bUSD\s?" + _NUM)
+
+
+def _money_text_rule() -> str:
+    return (
+        "\nMONEY INSIDE TEXT: Whenever any text field mentions an amount of money (savings_tip, notes, "
+        "why, review_summary, itinerary text, etc.), write it as a token like [[USD 25]] — never with "
+        "$ or any other symbol or currency. food_spots.avg_price must use the same token, "
+        "e.g. \"[[USD 15]]\" or \"[[USD 10]]–[[USD 20]]\". The tokens are converted for the traveler.\n"
+    )
+
+
+def _language_rule(language: Optional[str], cities: List[str]) -> str:
+    if language != "ko":
+        return ""
+    keep = ", ".join(c for c in cities if c)
+    return (
+        "\nLANGUAGE: Write every human-readable string value in natural Korean (한국어): overview, "
+        "highlights, names' descriptions, why, tips, itinerary text, meals, themes, notes, categories, "
+        "types, cabins, tags, cuisines, durations, weather and currency notes. For place, hotel, "
+        "restaurant and dish names use the common Korean name, adding the original name in "
+        "parentheses when helpful, e.g. \"센소지 (Senso-ji)\". Keep these EXACTLY as given in English: "
+        f"JSON keys, numbers, URLs, priceEstimate.currency/confidence/source, and every \"city\" "
+        f"field (must be one of: {keep}).\n"
+    )
+
+
+def _localize_money_text(obj: Any, rate: float, currency: str) -> Any:
+    """Convert USD amounts written inside strings into the traveler's currency."""
+
+    def fmt(raw: str) -> str:
+        try:
+            amount = float(raw.replace(",", "")) * rate
+        except ValueError:
+            return raw
+        return f"{currency} {round(amount):,}"
+
+    def fix(text: str) -> str:
+        text = _MONEY_TOKEN.sub(lambda m: fmt(m.group(1)), text)
+        return _BARE_USD.sub(lambda m: fmt(m.group(1) or m.group(2)), text)
+
+    if isinstance(obj, str):
+        return fix(obj)
+    if isinstance(obj, list):
+        return [_localize_money_text(v, rate, currency) for v in obj]
+    if isinstance(obj, dict):
+        return {k: (v if k.startswith("_") or k in ("booking_url", "currency", "source") else _localize_money_text(v, rate, currency))
+                for k, v in obj.items()}
+    return obj
+
+
 def iter_trip_plan_events(preferences: Dict[str, Any]):
     """Streaming generator. Yields {"type":"delta","text":str} chunks, then {"type":"done","result":dict}."""
     currency = preferences.get("currency", "USD")
@@ -608,6 +673,7 @@ def iter_trip_plan_events(preferences: Dict[str, Any]):
     if rate != 1.0:
         usd_prefs["budget"] = preferences.get("budget", 0) / rate
         usd_prefs["currency"] = "USD"
+    usd_prefs["home_currency"] = currency
 
     instructions, user_input = _build_trip_plan_prompt(usd_prefs)
     client = _get_client()
@@ -641,6 +707,10 @@ def iter_trip_plan_events(preferences: Dict[str, Any]):
             pe = opt.get("priceEstimate") or {}
             pe["currency"] = currency
 
+    # Amounts the model wrote inside text ([[USD n]] tokens, or stray "$n")
+    # aren't covered by _convert_prices; convert and format them too.
+    result = _localize_money_text(result, rate, currency)
+
     result["_currency"] = currency
     result["_exchange_rate"] = rate
     yield {"type": "done", "result": result}
@@ -653,7 +723,7 @@ def generate_trip_plan(preferences: Dict[str, Any]) -> Dict[str, Any]:
     return _default_trip_plan("")
 
 
-def generate_city_recommendations(country: str, limit: int = 5) -> Dict[str, Any]:
+def generate_city_recommendations(country: str, limit: int = 5, language: str = "en") -> Dict[str, Any]:
     """Generate top city recommendations for a selected country."""
     limit = max(1, min(int(limit or 5), 10))
 
@@ -674,6 +744,11 @@ def generate_city_recommendations(country: str, limit: int = 5) -> Dict[str, Any
         "vibe: 1 sentence capturing the city's atmosphere and feel. "
         "best_for: 1 sentence on who should visit (e.g. history lovers, foodies, families, adventure seekers)."
     )
+    if language == "ko":
+        instructions += (
+            " Write style_fit, description, attractions, vibe and best_for in natural Korean (한국어). "
+            "Keep \"name\" as the city's standard English name (it is used for map lookups)."
+        )
     user_input = (
         f"COUNTRY: {country}\n"
         f"CITY_COUNT: {limit}\n"
