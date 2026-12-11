@@ -23,6 +23,11 @@ export default function TitleBar() {
 
   return (
     <>
+      <style>{`
+        .titlebar-pill { transition: transform 0.15s, border-color 0.15s, filter 0.15s; }
+        .titlebar-pill:hover { transform: translateY(-1px); border-color: var(--cal-accent); }
+        .titlebar-pill:focus-visible { outline: 2px solid var(--cal-accent); outline-offset: 2px; }
+      `}</style>
       <div style={{
         ...styles.bar,
         height: barHeight,
@@ -75,18 +80,33 @@ export default function TitleBar() {
         {/* Right: auth + window controls */}
         <div style={{ ...noDrag, display: "flex", alignItems: "center", gap: 8, paddingRight: 8 }}>
           {isLoggedIn ? (
-            <button type="button" onClick={() => navigate("/my-trips")} style={{ ...styles.authBtn, width: isMobile ? 44 : 36, height: isMobile ? 44 : 36 }} title={t("titlebar.myTrips")} aria-label={t("titlebar.myTrips")}>
-              {user?.username?.slice(0, 1).toUpperCase() || "U"}
+            <button
+              type="button"
+              className="titlebar-pill"
+              onClick={() => navigate("/my-trips")}
+              title={t("titlebar.myTrips")}
+              aria-label={t("titlebar.myTrips")}
+              style={{
+                ...styles.themeBtn,
+                padding: isMobile ? 5 : "5px 14px 5px 5px",
+                gap: 8,
+                ...(location.pathname === "/my-trips" && { borderColor: "var(--cal-accent)" }),
+              }}
+            >
+              <span aria-hidden="true" style={styles.avatar}>
+                {user?.username?.slice(0, 1).toUpperCase() || "U"}
+              </span>
+              {!isMobile && <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{t("titlebar.myTrips")}</span>}
             </button>
           ) : (
             <button type="button" onClick={() => {
               // TripPlan keeps the open plan in sessionStorage, so returning to
               // the same page after signing in brings it back.
               navigate("/auth", { state: { returnTo: location.pathname } });
-            }} style={{
-              ...styles.authBtnOutline,
-              padding: isMobile ? "6px 14px" : "6px 18px",
-              fontSize: isMobile ? 13 : 14,
+            }} className="titlebar-pill" style={{
+              ...styles.themeBtn,
+              ...styles.signInBtn,
+              padding: isMobile ? "10px 14px" : "10px 18px",
             }}>
               {t("titlebar.signIn")}
             </button>
@@ -147,34 +167,29 @@ const styles = {
     boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
     transition: "background 0.2s, border 0.2s",
   },
-  authBtn: {
-    width: 30, height: 30,
+  // Initial badge inside the account pill, in the app's pixel font.
+  avatar: {
+    width: 32, height: 32,
     borderRadius: "50%",
     background: "var(--cal-accent)",
     color: "#fff",
-    border: "none",
-    fontWeight: 700,
-    fontSize: 13,
-    cursor: "pointer",
-    display: "flex",
+    display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-  },
-  authBtnOutline: {
-    padding: "6px 18px",
-    borderRadius: 999,
-    border: "1.5px solid #0d9488",
-    background: "#0d9488",
-    backdropFilter: "blur(8px)",
-    WebkitBackdropFilter: "blur(8px)",
-    color: "#fff",
-    fontSize: 14,
-    fontWeight: 700,
-    cursor: "pointer",
     fontFamily: "var(--font-display)",
+    fontSize: 15,
+    fontWeight: 700,
+    boxShadow: "inset 0 -2px 0 rgba(0,0,0,0.18)",
+    flexShrink: 0,
+  },
+  signInBtn: {
+    background: "var(--cal-accent)",
+    border: "1px solid var(--cal-accent)",
+    color: "#fff",
+    fontSize: "0.88rem",
+    fontWeight: 700,
     letterSpacing: "0.02em",
-    boxShadow: "0 2px 10px rgba(13,148,136,0.35)",
-    transition: "background 0.2s, box-shadow 0.2s",
+    boxShadow: "0 2px 10px var(--cal-accent-ring)",
   },
   winBtn: {
     width: 44, height: 44,

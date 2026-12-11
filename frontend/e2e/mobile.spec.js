@@ -55,6 +55,15 @@ async function smallTapTargets(page) {
   });
 }
 
+// The password form sits behind a link now (Google is the main sign-in), unless
+// Google sign-in isn't configured, in which case it's shown straight away.
+async function openPasswordForm(page) {
+  await page.goto("/auth");
+  await page.waitForLoadState("networkidle");
+  const link = page.getByRole("button", { name: /Sign in with password|비밀번호로 로그인/ });
+  if (await link.count()) await link.first().tap();
+}
+
 // ---------------------------------------------------------------------------
 // 1. No scrollable horizontal overflow
 // ---------------------------------------------------------------------------
@@ -275,8 +284,7 @@ test.describe("Auth page — mobile form", () => {
   });
 
   test("login form inputs are visible and focusable on mobile", async ({ page }) => {
-    await page.goto("/auth");
-    await page.waitForLoadState("networkidle");
+    await openPasswordForm(page);
     // Auth form has username + password inputs in login mode
     const input = page.locator("input[type='text'], input[type='email'], input:not([type='submit'])").first();
     await expect(input).toBeVisible();
@@ -285,8 +293,7 @@ test.describe("Auth page — mobile form", () => {
   });
 
   test("submit button is tall enough to tap on mobile", async ({ page }) => {
-    await page.goto("/auth");
-    await page.waitForLoadState("networkidle");
+    await openPasswordForm(page);
     // Auth form submit: type="submit", text is "Sign In" or "Create Account"
     const btn = page.locator("button[type='submit']").first();
     await expect(btn).toBeVisible();

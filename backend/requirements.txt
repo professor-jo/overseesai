@@ -9,3 +9,5 @@ sqlalchemy
 python-jose[cryptography]
 bcrypt
 python-multipart
+google-auth
+requests

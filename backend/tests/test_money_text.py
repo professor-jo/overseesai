@@ -11,7 +11,7 @@ def test_tokens_are_converted_and_formatted():
 
 def test_food_price_ranges_are_converted():
     out = _localize_money_text({"food_spots": [{"avg_price": "[[USD 10]]–[[USD 20]]"}]}, 1350, "KRW")
-    assert out["food_spots"][0]["avg_price"] == "KRW 13,500–KRW 27,000"
+    assert out["food_spots"][0]["avg_price"] == "KRW 14,000–KRW 27,000"
 
 
 def test_stray_dollar_amounts_are_converted():
@@ -37,3 +37,21 @@ def test_korean_rule_keeps_city_names_in_english():
     rule = _language_rule("ko", ["Tokyo, Japan", "Kyoto, Japan"])
     assert "한국어" in rule and "Tokyo, Japan, Kyoto, Japan" in rule
     assert _language_rule("en", ["Tokyo"]) == ""
+
+
+def test_temperature_tokens_become_degrees():
+    note = "2월의 후쿠오카는 평균 기온이 [[C 10]]에서 [[C 15]]도 사이로, 쌀쌀해요."
+    out = _localize_money_text({"weather_note": note}, 1350, "KRW")
+    assert out["weather_note"] == "2월의 후쿠오카는 평균 기온이 10°C에서 15°C 사이로, 쌀쌀해요."
+    assert _localize_money_text("Nights of [[C -2]] or [[°F 41]].", 1.0, "USD") == "Nights of -2°C or 41°F."
+
+
+def test_leftover_tokens_lose_their_brackets():
+    assert _localize_money_text("Snacks [[JPY 1,500]]", 1.0, "USD") == "Snacks JPY 1,500"
+
+
+def test_amounts_are_rounded_and_korean_uses_units():
+    out = _localize_money_text({"tip": "Save [[USD 685]] here"}, 1350, "KRW", "ko")
+    assert out["tip"] == "Save 920,000원 here"  # 924,750 → 만원 scale
+    assert _localize_money_text("[[USD 4]]", 1350, "KRW", "ko") == "5,400원"  # small stays precise
+    assert _localize_money_text("[[USD 412]]", 1.0, "USD") == "USD 410"

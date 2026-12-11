@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List
+from typing import Optional, Any, Dict, List
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
@@ -40,6 +40,11 @@ class TripSummary(BaseModel):
     start_date: str
     end_date: str
     created_at: str
+    # From the saved preferences, for the trip card.
+    group_size: int = 1
+    budget: Optional[float] = None
+    budget_type: str = "total"
+    currency: str = ""
 
 
 @router.post("", status_code=201)
@@ -77,9 +82,26 @@ def list_trips(db: Session = Depends(get_db), user=Depends(_auth)):
             start_date=t.start_date or "",
             end_date=t.end_date or "",
             created_at=t.created_at.isoformat(),
+            **_card_fields(t.prefs()),
         )
         for t in trips
     ]
+
+
+def _card_fields(prefs: dict) -> dict:
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    group = num(prefs.get("group_size"))
+    return {
+        "group_size": int(group) if group and group > 0 else 1,
+        "budget": num(prefs.get("budget")),
+        "budget_type": str(prefs.get("budget_type") or "total"),
+        "currency": str(prefs.get("currency") or ""),
+    }
 
 
 @router.get("/{trip_id}")

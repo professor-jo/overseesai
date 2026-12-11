@@ -4,6 +4,9 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
+import logging
+import re
+
 import bcrypt as _bcrypt
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -15,6 +18,7 @@ from app.database import get_db
 from app.models import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger("uvicorn.error")
 
 SECRET_KEY = os.getenv("JWT_SECRET", "change-me-in-production-please")
 ALGORITHM = "HS256"
@@ -26,7 +30,31 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
+    if not hashed:  # Google-only account: no password to check
+        return False
     return _bcrypt.checkpw(plain.encode(), hashed.encode())
+
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+
+
+def verify_google_credential(credential: str) -> dict:
+    """Check a Google Identity Services ID token; return its claims."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    return id_token.verify_oauth2_token(
+        credential, google_requests.Request(), GOOGLE_CLIENT_ID, clock_skew_in_seconds=10
+    )
+
+
+def _unique_username(db: Session, wanted: str) -> str:
+    base = re.sub(r"[^\w.\-]", "", wanted, flags=re.UNICODE)[:48] or "traveler"
+    name, n = base, 1
+    while db.query(User).filter(User.username == name).first():
+        n += 1
+        name = f"{base}{n}"
+    return name
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -106,6 +134,47 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == req.username.strip()).first()
     if not user or not verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid username or password.")
+
+    token = create_access_token({"sub": str(user.id)})
+    return TokenResponse(access_token=token, username=user.username, email=user.email)
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str
+
+
+@router.get("/config")
+def auth_config():
+    """Public settings the sign-in page needs."""
+    return {"google_client_id": GOOGLE_CLIENT_ID}
+
+
+@router.post("/google", response_model=TokenResponse)
+def google_login(req: GoogleLoginRequest, db: Session = Depends(get_db)):
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured on this server.")
+    try:
+        claims = verify_google_credential(req.credential)
+    except Exception as exc:
+        logger.warning("Google ID token rejected: %s: %s", type(exc).__name__, exc)
+        raise HTTPException(status_code=401, detail="Google sign-in failed. Please try again.")
+
+    sub = str(claims.get("sub") or "")
+    email = str(claims.get("email") or "").strip().lower()
+    if not sub or not email or not claims.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Your Google account has no verified email.")
+
+    user = db.query(User).filter(User.google_sub == sub).first()
+    if user is None:
+        # Same verified email as an existing account: link it, so its trips carry over.
+        user = db.query(User).filter(User.email == email).first()
+        if user is None:
+            wanted = claims.get("name") or email.split("@")[0]
+            user = User(username=_unique_username(db, wanted), email=email, hashed_password="")
+            db.add(user)
+        user.google_sub = sub
+        db.commit()
+        db.refresh(user)
 
     token = create_access_token({"sub": str(user.id)})
     return TokenResponse(access_token=token, username=user.username, email=user.email)

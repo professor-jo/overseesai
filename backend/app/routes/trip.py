@@ -130,6 +130,26 @@ async def stream_trip_plan(prefs: TripPreferences) -> StreamingResponse:
     )
 
 
+class TranslateRequest(BaseModel):
+    strings: List[str]
+    language: str
+
+
+@router.post("/translate")
+async def translate(payload: TranslateRequest) -> Dict[str, Any]:
+    """Translate plan text when the user switches language on an existing plan."""
+    if payload.language not in ("en", "ko"):
+        raise HTTPException(status_code=400, detail="language must be 'en' or 'ko'.")
+    if len(payload.strings) > 1000 or sum(len(s) for s in payload.strings) > 120_000:
+        raise HTTPException(status_code=413, detail="Too much text to translate at once.")
+    try:
+        import anyio
+        out = await anyio.to_thread.run_sync(llm.translate_strings, payload.strings, payload.language)
+        return {"strings": out}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Translation failed: {str(e)}")
+
+
 @router.post("/recommend-cities")
 async def recommend_cities(payload: CityRecommendationsRequest) -> Dict[str, Any]:
     if not payload.country.strip():

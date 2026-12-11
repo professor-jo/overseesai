@@ -6,6 +6,8 @@ import { useAuth } from "../contexts/AuthContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import api from "../api";
 import { useLanguage, useT } from "../i18n/LanguageContext";
+import { useMoney, josa, roundMoney } from "../i18n/money";
+import { useTranslatedPlan } from "../i18n/translateContent";
 import { strings } from "../i18n/strings";
 
 const CURRENT_PLAN_KEY = "currentPlan";
@@ -30,6 +32,13 @@ function getTabs(nights, hotelLabel = "Hotels") {
 
 // Inject custom scrollbar styles once
 const scrollbarCSS = `
+  .tr-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: tr-spin 0.8s linear infinite; flex-shrink: 0; }
+  @keyframes tr-spin { to { transform: rotate(360deg); } }
+  .plan-btn { transition: transform 0.15s, box-shadow 0.15s, background 0.15s, border-color 0.15s, filter 0.15s; }
+  .plan-btn:not(:disabled):hover { transform: translateY(-1px); border-color: var(--cal-accent); }
+  .plan-btn.primary:not(:disabled):hover { filter: brightness(1.08); box-shadow: 0 6px 22px var(--cal-accent-ring); }
+  .plan-btn:not(:disabled):active { transform: translateY(0); }
+  .plan-btn:focus-visible { outline: 2px solid var(--cal-accent); outline-offset: 2px; }
   .trip-scroll::-webkit-scrollbar {
     width: 6px;
   }
@@ -66,7 +75,8 @@ const scrollbarCSS = `
 `;
 
 export default function TripPlan() {
-  const { t, locale } = useLanguage();
+  const { t, locale, lang } = useLanguage();
+  const { money } = useMoney();
   const loc = useLocation();
   const nav = useNavigate();
   const { token } = useParams();
@@ -100,8 +110,12 @@ export default function TripPlan() {
       .finally(() => setSharedLoading(false));
   }, [token]);
 
-  const plan = isSharedView ? sharedPlan : locPlan;
-  const prefs = isSharedView ? sharedPrefs : locPrefs;
+  // The plan may have been written in the other language: translate it to match the UI.
+  const { plan, prefs, status: translateStatus } = useTranslatedPlan(
+    isSharedView ? sharedPlan : locPlan,
+    isSharedView ? sharedPrefs : locPrefs,
+    lang,
+  );
 
   const isDarkMode = useIsDarkMode();
   const isMobile = useIsMobile();
@@ -224,21 +238,19 @@ export default function TripPlan() {
       let shareToken;
       if (isLoggedIn) {
         // Signed in: the trip is saved to their account and shared from there.
-        let tripId = savedTripId;
-        if (!tripId) tripId = await doSave();
-        shareToken = (await api.post(`/trips/${tripId}/share`)).data.share_token;
-      } else {
-        // No account needed to share a link.
-        // If that isn't available (a backend that predates anonymous sharing),
-        // fall back to signing in; the trip is kept and the share completes after.
-        // The api client retries other base URLs on 404, so the error that comes
-        // back isn't reliably a 404: treat any failure or missing token the same.
         try {
-          shareToken = (await api.post("/share", tripPayload()))?.data?.share_token;
+          let tripId = savedTripId;
+          if (!tripId) tripId = await doSave();
+          shareToken = (await api.post(`/trips/${tripId}/share`)).data.share_token;
         } catch (e) {
           if (e?.response?.status === 413) throw e;
+          // Account save failed: share it without the account instead.
         }
-        if (typeof shareToken !== "string" || !shareToken) { navToAuth("share"); return; }
+      }
+      if (typeof shareToken !== "string" || !shareToken) {
+        // No account needed to share a link.
+        shareToken = (await api.post("/share", tripPayload()))?.data?.share_token;
+        if (typeof shareToken !== "string" || !shareToken) throw new Error("no share token");
       }
       setShareUrl(`${window.location.origin}/shared/${shareToken}`);
       setShowSharePopover(true);
@@ -293,10 +305,10 @@ export default function TripPlan() {
           {/* Header */}
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} style={styles.header}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-              <button style={{ ...styles.newTripBtn, minHeight: 44 }} onClick={() => nav("/")}>{t("plan.newTrip")}</button>
+              <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/")}>{t("plan.newTrip")}</button>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", position: "relative" }}>
-                {isLoggedIn && !isSharedView && (
-                  <button style={{ ...styles.newTripBtn, color: "var(--text-muted)", minHeight: 44 }} onClick={() => nav("/my-trips")}>
+                {isLoggedIn && !isSharedView && !isMobile && (
+                  <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/my-trips")}>
                     {t("plan.myTrips")}
                   </button>
                 )}
@@ -305,15 +317,12 @@ export default function TripPlan() {
                   <div style={{ position: "relative" }}>
                     <button
                       ref={shareBtnRef}
+                      className="plan-btn"
                       style={{
                         ...styles.newTripBtn,
-                        minHeight: 44,
-                        background: showSharePopover ? "rgba(139,92,246,0.15)" : "transparent",
-                        border: showSharePopover ? "1px solid rgba(139,92,246,0.5)" : "1px solid var(--border)",
-                        color: showSharePopover ? "#8b5cf6" : "var(--text-muted)",
+                        ...(showSharePopover && styles.planBtnActive),
                         opacity: sharing ? 0.6 : 1,
                         cursor: sharing ? "not-allowed" : "pointer",
-                        display: "flex", alignItems: "center", gap: 6,
                       }}
                       onClick={handleShare}
                       disabled={sharing}
@@ -380,7 +389,7 @@ export default function TripPlan() {
                                 padding: "7px 14px",
                                 borderRadius: 8,
                                 border: "none",
-                                background: copied ? "rgba(13,148,136,0.85)" : "#8b5cf6",
+                                background: copied ? "var(--cal-accent-fg)" : "var(--cal-accent)",
                                 color: "#fff",
                                 fontSize: "0.8rem",
                                 fontWeight: 700,
@@ -403,14 +412,12 @@ export default function TripPlan() {
 
                 {!isSharedView && (
                   <button
+                    className={saved ? "plan-btn" : "plan-btn primary"}
                     style={{
                       ...styles.newTripBtn,
-                      background: saved ? "rgba(13,148,136,0.15)" : "var(--cal-accent)",
-                      border: saved ? "1px solid var(--cal-accent)" : "none",
-                      color: "#fff",
+                      ...(saved ? { ...styles.planBtnActive, cursor: "default" } : styles.planBtnPrimary),
                       opacity: saving ? 0.6 : 1,
-                      cursor: saving ? "not-allowed" : "pointer",
-                      minHeight: 44,
+                      ...(saving && { cursor: "not-allowed" }),
                     }}
                     onClick={handleSave}
                     disabled={saving || saved}
@@ -421,7 +428,8 @@ export default function TripPlan() {
 
                 {isSharedView && (
                   <button
-                    style={{ ...styles.newTripBtn, background: "var(--cal-accent)", border: "none", color: "#fff", minHeight: 44 }}
+                    className="plan-btn primary"
+                    style={{ ...styles.newTripBtn, ...styles.planBtnPrimary }}
                     onClick={() => nav("/")}
                   >
                     {t("plan.planOwn")}
@@ -429,6 +437,18 @@ export default function TripPlan() {
                 )}
               </div>
             </div>
+            {translateStatus !== "idle" && (
+              <div role="status" style={{
+                display: "flex", alignItems: "center", gap: 8, margin: "0 0 10px",
+                padding: "8px 12px", borderRadius: 10, fontSize: "0.82rem",
+                background: translateStatus === "failed" ? "rgba(239,68,68,0.1)" : "var(--cal-accent-bg)",
+                border: `1px solid ${translateStatus === "failed" ? "rgba(239,68,68,0.35)" : "var(--cal-accent)"}`,
+                color: translateStatus === "failed" ? "#f87171" : "var(--cal-accent-fg)",
+              }}>
+                {translateStatus === "translating" && <span className="tr-spin" aria-hidden="true" />}
+                {translateStatus === "translating" ? t("plan.translating") : t("plan.translateFailed")}
+              </div>
+            )}
             {saveErr && (
               <div style={{ fontSize: 12, color: "#f87171", marginBottom: 6 }}>{saveErr}</div>
             )}
@@ -452,7 +472,7 @@ export default function TripPlan() {
                 const s = prefs?.start_date; const e = prefs?.end_date;
                 const year = s ? s.split("-")[0] : "";
                 return s && e ? t("plan.dateRange", { start: fmt(s), end: fmt(e), year }) : "";
-              })()} · {t("plan.travelers", { n: prefs?.group_size })} · {prefs?.budget?.toLocaleString()} {prefs?.currency}
+              })()} · {t("plan.travelers", { n: prefs?.group_size })} · {money(prefs?.budget, prefs?.currency)}
               <span style={{
                 marginLeft: 6,
                 padding: "2px 8px",
@@ -589,7 +609,7 @@ function TabOverview({ plan, prefs }) {
                     <span style={{ color: "var(--text-primary)", fontWeight: 700, fontSize: "0.9rem" }}>{p.name}</span>
                     {p.category && (
                       <span style={{
-                        fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase",
+                        fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase",
                         letterSpacing: "0.05em", padding: "2px 8px", borderRadius: 999,
                         background: bg, border: `1px solid ${border}`, color, flexShrink: 0,
                       }}>{p.category}</span>
@@ -644,19 +664,48 @@ function TabOverview({ plan, prefs }) {
         </Card>
       )}
 
-      {plan.currency_note && (
-        <div style={{
-          display: "flex", alignItems: "flex-start", gap: 10,
-          padding: "10px 14px", borderRadius: 10,
-          background: "rgba(56,189,248,0.08)",
-          border: "1px solid rgba(56,189,248,0.25)",
-          width: "100%", boxSizing: "border-box",
-        }}>
-          <span style={{ fontSize: "1rem", lineHeight: 1.4, flexShrink: 0 }}>💱</span>
-          <span style={{ color: "var(--white)", fontSize: "0.84rem", lineHeight: 1.55 }}>{plan.currency_note}</span>
-        </div>
-      )}
+      <CurrencyCard plan={plan} prefs={prefs} />
     </div>
+  );
+}
+
+// Always shown under Weather: the plan's currency plus live rates to each local currency.
+function CurrencyCard({ plan, prefs }) {
+  const { t, locale } = useLanguage();
+  const home = plan._currency || prefs?.currency || "USD";
+  const locals = Array.isArray(plan._local_currencies) ? plan._local_currencies : [];
+  const fmt = (n) => n.toLocaleString(locale, { maximumFractionDigits: n >= 100 ? 0 : n >= 1 ? 2 : 4 });
+
+  const rateLine = ({ code, home_per_local: r }) => {
+    if (code === home) return t("overview.sameCurrency", { code });
+    if (!r) return t("overview.rateUnavailable", { code });
+    // Scale up weak currencies so the number reads well: 1,000 JPY ≈ 6.19 USD.
+    let units = 1;
+    while (r * units < 1 && units < 1e6) units *= 10;
+    return `${fmt(units)} ${code} ≈ ${fmt(r * units)} ${home}  ·  1 ${home} ≈ ${fmt(1 / r)} ${code}`;
+  };
+
+  return (
+    <Card title={t("overview.currency")}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ color: "var(--white)", fontSize: "0.9rem", fontWeight: 600 }}>
+          {t("overview.pricesIn", { currency: home })}
+        </div>
+        {locals.map((l) => (
+          <div key={l.code} style={{
+            padding: "8px 12px", borderRadius: 10,
+            background: "rgba(56,189,248,0.08)", border: "1px solid rgba(56,189,248,0.25)",
+            color: "var(--white)", fontSize: "0.88rem", fontVariantNumeric: "tabular-nums",
+          }}>{rateLine(l)}</div>
+        ))}
+        {plan._rates_date && locals.some((l) => l.home_per_local && l.code !== home) && (
+          <div style={{ color: "var(--text-muted)", fontSize: "0.74rem" }}>{t("overview.rateAsOf", { date: new Date(`${plan._rates_date}T12:00:00Z`).toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" }) })}</div>
+        )}
+        {plan.currency_note && (
+          <div style={{ color: "var(--text-muted)", fontSize: "0.84rem", lineHeight: 1.55 }}>{plan.currency_note}</div>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -668,6 +717,48 @@ function buildSearchUrl(name, location = "") {
 function normalizeResourceUrl(url, fallbackName, fallbackLocation) {
   if (typeof url === "string" && /^https?:\/\//i.test(url.trim())) return url.trim();
   return buildSearchUrl(fallbackName, fallbackLocation);
+}
+
+/**
+ * "후쿠오카 성 유적지 탐방 (Fukuoka Castle Ruins Tour)" → Korean name in the display
+ * font, the original name below it in small body text (the pixel font is hard to
+ * read for long Latin text).
+ */
+function PlaceName({ name, style, prefix }) {
+  const m = typeof name === "string" ? name.match(/^(.+?)\s*\(([^()]+)\)\s*$/) : null;
+  if (!m) return <div style={style}>{prefix}{prefix ? " " : ""}{name}</div>;
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div style={style}>{prefix}{prefix ? " " : ""}{m[1]}</div>
+      <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 2, fontFamily: "inherit", fontWeight: 500, wordBreak: "break-word" }}>{m[2]}</div>
+    </div>
+  );
+}
+
+// Fixed English phrases the model writes regardless of language.
+const KNOWN_NOTES = [
+  [/^round[- ]trip estimate\.?$/i, "note.roundTrip"],
+  [/^prices vary by airline and booking date\.?$/i, "note.pricesVary"],
+];
+function localizeNote(text, t) {
+  if (typeof text !== "string") return text;
+  const hit = KNOWN_NOTES.find(([re]) => re.test(text.trim()));
+  return hit ? t(hit[1]) : text;
+}
+function modeKey(typeStr) {
+  return /train|rail|euro|shinkansen|기차|열차|철도|신칸센|KTX/i.test(typeStr) ? "train"
+    : /bus|coach|버스/i.test(typeStr) ? "bus"
+    : /car|drive|rental|자동차|렌터카|차량|운전/i.test(typeStr) ? "car"
+    : /ferry|boat|ship|페리|배|선박/i.test(typeStr) ? "ferry"
+    : "flight";
+}
+function cabinLabel(cabin, t) {
+  const c = String(cabin || "").toLowerCase();
+  if (/^premium/.test(c)) return t("cabin.premium");
+  if (/^economy/.test(c)) return t("cabin.economy");
+  if (/^business/.test(c)) return t("cabin.business");
+  if (/^first/.test(c)) return t("cabin.first");
+  return cabin;
 }
 
 function ResourceLink({ href, label }) {
@@ -741,6 +832,7 @@ const ACCOM_META = {
 
 function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
   const t = useT();
+  const { money } = useMoney();
   const meta = ACCOM_META[accommodationType] || ACCOM_META.hotel;
   if (!hotels.length) return <EmptyState>{t(`hotels.empty.${ACCOM_META[accommodationType] ? accommodationType : "hotel"}`)}</EmptyState>;
   const groups = groupByCity(hotels, cities);
@@ -752,11 +844,11 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
       <Card key={i}>
         <div style={styles.hotelHeader}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={styles.hotelName}>{typeIcon} {h.name}</div>
+            <PlaceName name={h.name} prefix={typeIcon} style={styles.hotelName} />
             <div style={styles.hotelType}>{h.type}</div>
           </div>
           <div style={styles.priceTag}>
-            <div style={styles.priceAmount}>{currency} {h.price_per_night?.toLocaleString?.() ?? h.price_per_night}</div>
+            <div style={styles.priceAmount}>{money(h.price_per_night, currency)}</div>
             <div style={styles.priceLabel}>{t("hotels.perNight")}</div>
           </div>
         </div>
@@ -791,18 +883,19 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
 // ─── Activities Tab ───────────────────────────────────────────────────────────
 function TabActivities({ activities, currency, cities }) {
   const t = useT();
+  const { money } = useMoney();
   if (!activities.length) return <EmptyState>{t("activities.empty")}</EmptyState>;
   const groups = groupByCity(activities, cities);
   const renderActivity = (a, i) => (
     <Card key={i}>
       <div style={styles.activityHeader}>
-        <div style={styles.activityName}>{a.name}</div>
+        <PlaceName name={a.name} style={styles.activityName} />
         <Pill accent>{a.category}</Pill>
       </div>
       <p style={styles.activityDesc}>{a.description}</p>
       <div style={styles.activityMeta}>
         <span>⏱️ {a.duration}</span>
-        <span>💰 {a.cost_per_person > 0 ? t("activities.perPerson", { amount: `${currency} ${a.cost_per_person?.toLocaleString?.() ?? a.cost_per_person}` }) : t("activities.free")}</span>
+        <span>💰 {a.cost_per_person > 0 ? t("activities.perPerson", { amount: money(a.cost_per_person, currency) }) : t("activities.free")}</span>
         <span>🕐 {t("activities.best", { time: a.best_time })}</span>
       </div>
       <div style={{ marginTop: 10 }}>
@@ -842,7 +935,7 @@ function TabFood({ foodSpots, destination, cities }) {
       <Card key={i}>
         {/* Name + price */}
         <div style={styles.activityHeader}>
-          <div style={styles.activityName}>{spot.name}</div>
+          <PlaceName name={spot.name} style={styles.activityName} />
           {price && (
             <span style={{
               fontSize: "0.78rem", fontWeight: 700, color: "#0d9488",
@@ -918,6 +1011,7 @@ function TabFood({ foodSpots, destination, cities }) {
 // ─── Transportation Tab ───────────────────────────────────────────────────────
 function TabTransportation({ options, currency, origin, destination, overrideNote, groupSize = 1 }) {
   const t = useT();
+  const { money, moneyRange } = useMoney();
   if (!options.length) return <EmptyState>{t("transport.empty")}</EmptyState>;
   return (
     <div style={styles.tabContent}>
@@ -936,11 +1030,10 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
       {options.map((opt, i) => {
         const typeStr = opt.type || opt.mode || "";
         const cabinStr = opt.cabin || opt.class || "";
-        const modeIcon = /train|rail|euro|shinkansen|기차|열차|철도|신칸센|KTX/i.test(typeStr) ? "🚄"
-          : /bus|coach|버스/i.test(typeStr) ? "🚌"
-          : /car|drive|rental|자동차|렌터카|차량|운전/i.test(typeStr) ? "🚗"
-          : /ferry|boat|ship|페리|배|선박/i.test(typeStr) ? "⛴️"
-          : "✈️";
+        const mode = modeKey(typeStr);
+        const modeIcon = { train: "🚄", bus: "🚌", car: "🚗", ferry: "⛴️", flight: "✈️" }[mode];
+        // English type words ("flight") get a translated label; anything else is shown as written.
+        const typeLabel = /^[\x00-\x7F]*$/.test(typeStr) ? t(`transport.mode.${mode}`) : typeStr;
         const cabinColor = /first|퍼스트|일등석/i.test(cabinStr) ? "#f59e0b"
           : /business|비즈니스/i.test(cabinStr) ? "#8b5cf6"
           : /premium|프리미엄/i.test(cabinStr) ? "#3b82f6"
@@ -950,24 +1043,23 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
         const pe = opt.priceEstimate;
         const priceCurrency = pe?.currency || currency;
         const priceDisplay = pe
-          ? `${priceCurrency} ${Math.round(pe.min / groupSize).toLocaleString()} – ${Math.round(pe.max / groupSize).toLocaleString()}`
+          ? moneyRange(Math.round(pe.min / groupSize), Math.round(pe.max / groupSize), priceCurrency)
           : opt.estimated_cost_per_group != null
-            ? `${currency} ${Math.round(Number(opt.estimated_cost_per_group) / groupSize).toLocaleString()}`
+            ? money(Math.round(Number(opt.estimated_cost_per_group) / groupSize), currency)
             : null;
         const confidence = pe?.confidence;
         const confidenceColor = confidence === "high" ? "#4ade80"
           : confidence === "medium" ? "#f59e0b"
           : "#f87171";
 
-        const notesList = Array.isArray(opt.notes)
-          ? opt.notes
-          : opt.notes ? [opt.notes] : [];
+        const notesList = (Array.isArray(opt.notes) ? opt.notes : opt.notes ? [opt.notes] : [])
+          .map((n) => localizeNote(n, t));
 
         return (
           <Card key={i}>
             {/* Header: type + price range */}
             <div style={styles.activityHeader}>
-              <div style={styles.activityName}>{modeIcon} {typeStr}</div>
+              <div style={styles.activityName}>{modeIcon} {typeLabel}</div>
               {priceDisplay && (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
                   <span style={{
@@ -991,7 +1083,7 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
                   fontSize: "0.78rem", fontWeight: 700, padding: "3px 10px", borderRadius: 999,
                   background: `${cabinColor}18`, border: `1px solid ${cabinColor}55`, color: cabinColor,
                 }}>
-                  {cabinStr}
+                  {cabinLabel(cabinStr, t)}
                 </span>
               )}
               {(opt.durationEstimate || opt.duration) && (
@@ -1164,6 +1256,7 @@ function TabWeeklyPlan({ weeklyPlan, destination }) {
 // ─── Itinerary Tab ────────────────────────────────────────────────────────────
 function TabItinerary({ itinerary, currency }) {
   const t = useT();
+  const { money } = useMoney();
   const [openDay, setOpenDay] = useState(0);
   if (!itinerary.length) return <EmptyState>{t("itinerary.empty")}</EmptyState>;
   return (
@@ -1179,7 +1272,7 @@ function TabItinerary({ itinerary, currency }) {
             <div style={styles.dayTheme}>{day.theme}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               {day.estimated_daily_cost != null && (
-                <span style={styles.dayCost}>~{currency} {day.estimated_daily_cost?.toLocaleString?.() ?? day.estimated_daily_cost}</span>
+                <span style={styles.dayCost}>~{money(day.estimated_daily_cost, currency)}</span>
               )}
               <span style={styles.dayChevron}>{openDay === i ? "▲" : "▼"}</span>
             </div>
@@ -1231,34 +1324,35 @@ function TabItinerary({ itinerary, currency }) {
 }
 
 // ─── Budget Tab ───────────────────────────────────────────────────────────────
-function budgetMathNote(key, value, currency, nights, groupSize, t) {
-  const fmt = (n) => Math.round(n).toLocaleString();
+function budgetMathNote(key, value, currency, nights, groupSize, t, money) {
+  const fmt = (n) => money(Math.round(n), currency);
   const g = groupSize || 1;
   const n = nights || 1;
   const perPerson = value / g;
   switch (key) {
     case "hotels":
-      return t("budget.math.hotels", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
+      return t("budget.math.hotels", { amount: fmt(perPerson / n), n, g });
     case "activities":
-      return t("budget.math.activities", { amount: `${currency} ${fmt(perPerson)}`, g });
+      return t("budget.math.activities", { amount: fmt(perPerson), g });
     case "food":
-      return t("budget.math.food", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
+      return t("budget.math.food", { amount: fmt(perPerson / n), n, g });
     case "transport":
-      return t("budget.math.transport", { amount: `${currency} ${fmt(perPerson)}`, g });
+      return t("budget.math.transport", { amount: fmt(perPerson), g });
     case "shopping":
-      return t("budget.math.shopping", { amount: `${currency} ${fmt(perPerson / n)}`, n, g });
+      return t("budget.math.shopping", { amount: fmt(perPerson / n), n, g });
     default: return null;
   }
 }
 
 function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, transportModes = ["flight"] }) {
   const t = useT();
+  const { money, moneyRange } = useMoney();
   const [hovered, setHovered] = useState(false);
   const pct = item.pct ?? Math.round((item.value / total) * 100);
   const perPersonVal = Math.round(item.value / groupSize);
   // transport uses pre-divided displayValue; other items divide here
   const primaryVal = item.displayValue != null ? item.displayValue : (perPersonMode ? perPersonVal : item.value);
-  const mathNote = budgetMathNote(item.key, item.value, currency, nights, groupSize, t);
+  const mathNote = budgetMathNote(item.key, item.value, currency, nights, groupSize, t, money);
 
   const hasRange = item.range?.min != null && item.range?.max != null && item.range.min !== item.range.max;
   // range and breakdown are already pre-divided to the correct mode in TabBudget
@@ -1273,8 +1367,8 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
         const flMax = bd.international.max;
         const loc = bd.local || 0;
         return t("budget.transportNote", {
-          flights: `${currency} ${flMin.toLocaleString()}–${flMax.toLocaleString()}`,
-          local: loc > 0 ? `${currency} ${loc.toLocaleString()}` : "",
+          flights: moneyRange(flMin, flMax, currency),
+          local: loc > 0 ? money(loc, currency) : "",
           perPerson: perPersonMode,
         });
       })()
@@ -1290,19 +1384,19 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
       <div style={styles.budgetRowLabel}>
         <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {item.label}
-          {(transportNote || mathNote) && <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", opacity: 0.6 }}>ⓘ</span>}
+          {(transportNote || mathNote) && <span style={{ fontSize: "0.85rem", color: "var(--text-muted)", opacity: 0.7 }}>ⓘ</span>}
         </span>
         <div style={{ textAlign: "right" }}>
           {hasRange ? (
             <>
               <div style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>
-                {currency} {dispRangeMin.toLocaleString()} – {dispRangeMax.toLocaleString()}
+                {moneyRange(dispRangeMin, dispRangeMax, currency)}
                 {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>{t("budget.perPersonSuffix")}</span>}
               </div>
             </>
           ) : (
             <div style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>
-              {currency} {primaryVal.toLocaleString()}
+              {money(primaryVal, currency)}
               {perPersonMode && <span style={{ fontSize: "0.72rem", opacity: 0.65, marginLeft: 3 }}>{t("budget.perPersonSuffix")}</span>}
             </div>
           )}
@@ -1352,13 +1446,13 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
                   return [primaryLabel, ...extras].join(" ");
                 })()}{perPersonMode ? t("budget.scope.perPerson") : t("budget.scope.total")}
               </span>
-              <span>{currency} {bd.international.min.toLocaleString()} – {bd.international.max.toLocaleString()}</span>
+              <span>{moneyRange(bd.international.min, bd.international.max, currency)}</span>
             </div>
           )}
           {bd.local > 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", color: "var(--text-muted)" }}>
               <span>{t("budget.localTransport")}</span>
-              <span>{currency} {bd.local.toLocaleString()}</span>
+              <span>{money(bd.local, currency)}</span>
             </div>
           )}
           {bd.international?.note && (
@@ -1367,7 +1461,7 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
               background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.2)",
               fontSize: "0.74rem", color: "var(--text-muted)", lineHeight: 1.45,
             }}>
-              💡 {bd.international.note}
+              💡 {localizeNote(bd.international.note, t)}
             </div>
           )}
         </div>
@@ -1378,6 +1472,7 @@ function BudgetRow({ item, total, currency, nights, groupSize, perPersonMode, tr
 
 function TabBudget({ budget, prefs }) {
   const t = useT();
+  const { money, moneyRange } = useMoney();
   if (!budget) return <EmptyState>{t("budget.empty")}</EmptyState>;
 
   const nights = (() => {
@@ -1390,6 +1485,9 @@ function TabBudget({ budget, prefs }) {
   const groupSize = prefs?.group_size ?? 1;
 
   const perPersonMode = prefs?.budget_type === "per_person";
+  // Every figure on this tab is rounded before any math, so the totals and the
+  // shortfall add up exactly to the numbers shown.
+  const R = (v) => roundMoney(v, prefs?.currency);
 
   // Recompute transport total/range from breakdown.
   // international.min/max = TOTAL cost for the group. local = group total.
@@ -1399,19 +1497,21 @@ function TabBudget({ budget, prefs }) {
   const tbd = budget.transport_breakdown;
   if (tbd?.international?.min != null && tbd?.international?.max != null) {
     const local = tbd.local || 0;
-    const groupMin = Math.round(tbd.international.min + local);
-    const groupMax = Math.round(tbd.international.max + local);
     transportTotal = Math.round((tbd.international.min + tbd.international.max) / 2 + local);
     // Pre-divide to correct display mode so BudgetRow doesn't need to
     const scale = perPersonMode ? 1 / groupSize : 1;
-    transportRange = { min: Math.round(groupMin * scale), max: Math.round(groupMax * scale) };
     transportBreakdown = {
       international: {
-        min: Math.round(tbd.international.min * scale),
-        max: Math.round(tbd.international.max * scale),
+        min: R(tbd.international.min * scale),
+        max: R(tbd.international.max * scale),
         note: tbd.international.note,
       },
-      local: Math.round(local * scale),
+      local: R(local * scale),
+    };
+    // Sum of the rounded parts, so 항공 + 현지 교통 = 교통 on screen.
+    transportRange = {
+      min: transportBreakdown.international.min + transportBreakdown.local,
+      max: transportBreakdown.international.max + transportBreakdown.local,
     };
   }
 
@@ -1426,27 +1526,29 @@ function TabBudget({ budget, prefs }) {
     const r = budget[rangeField];
     const t = budget[totalField] || 0;
     if (r?.min != null && r?.max != null && r.min !== r.max) {
-      return { min: Math.round(r.min * scale), max: Math.round(r.max * scale) };
+      return { min: R(r.min * scale), max: R(r.max * scale) };
     }
     // Fallback: ±15% of total if range not provided
-    const pp = Math.round(t * scale);
-    return { min: Math.round(pp * 0.85), max: Math.round(pp * 1.15) };
+    const pp = t * scale;
+    return { min: R(pp * 0.85), max: R(pp * 1.15) };
   }
   const hotelsRange     = catRange("hotels_range",      "hotels_total");
   const activitiesRange = catRange("activities_range",  "activities_total");
   const foodRange       = catRange("food_range",        "food_total");
   const shoppingRange   = catRange("shopping_misc_range","shopping_misc_total");
   // Transport range already computed above (transportRange)
-  const tRangeMin = transportRange ? transportRange.min : Math.round(Math.round(transportTotal * scale) * 0.9);
-  const tRangeMax = transportRange ? transportRange.max : Math.round(Math.round(transportTotal * scale) * 1.1);
+  const tRangeMin = transportRange ? transportRange.min : R(transportTotal * scale * 0.9);
+  const tRangeMax = transportRange ? transportRange.max : R(transportTotal * scale * 1.1);
 
   const rangeMinPP = hotelsRange.min + activitiesRange.min + foodRange.min + tRangeMin + shoppingRange.min;
   const rangeMaxPP = hotelsRange.max + activitiesRange.max + foodRange.max + tRangeMax + shoppingRange.max;
   const rangeMin = perPersonMode ? rangeMinPP * groupSize : rangeMinPP;
   const rangeMax = perPersonMode ? rangeMaxPP * groupSize : rangeMaxPP;
 
-  const enteredTotal = prefs?.budget
-    ? (perPersonMode ? prefs.budget * groupSize : prefs.budget)
+  // The budget in the tab's display mode (per person, or whole group), rounded like the rest.
+  const enteredDisplay = prefs?.budget ? R(prefs.budget) : null;
+  const enteredTotal = enteredDisplay != null
+    ? (perPersonMode ? enteredDisplay * groupSize : enteredDisplay)
     : null;
   // Within budget if user's budget falls inside the summed category range
   const isWithinBudget = enteredTotal != null
@@ -1550,12 +1652,12 @@ function TabBudget({ budget, prefs }) {
           <div style={{ display: "flex", gap: 24, alignItems: "flex-end", flexWrap: "wrap" }}>
             {perPersonMode ? (
               <div>
-                <div style={styles.budgetTotal}>{prefs?.currency} {rangeMinPP.toLocaleString()} – {rangeMaxPP.toLocaleString()}</div>
+                <div style={styles.budgetTotal}>{moneyRange(rangeMinPP, rangeMaxPP, prefs?.currency)}</div>
                 <div style={styles.budgetLabel}>{t("budget.estPerPerson")}</div>
               </div>
             ) : (
               <div>
-                <div style={styles.budgetTotal}>{prefs?.currency} {rangeMin.toLocaleString()} – {rangeMax.toLocaleString()}</div>
+                <div style={styles.budgetTotal}>{moneyRange(rangeMin, rangeMax, prefs?.currency)}</div>
                 <div style={styles.budgetLabel}>{t("budget.estTotal", { n: groupSize })}</div>
               </div>
             )}
@@ -1585,7 +1687,7 @@ function TabBudget({ budget, prefs }) {
         const gs = prefs.group_size ?? 1;
         const entTotal = prefs.budget_type === "per_person" ? prefs.budget * gs : prefs.budget;
         const perPersonPerDay = entTotal / gs / Math.max(nights, 1);
-        const estimateTotal = budget.grand_total ?? 0;
+        const estimateTotal = R(budget.grand_total ?? 0);
         const severely = estimateTotal > 0 && entTotal < estimateTotal * 0.5;
         const tooLow = perPersonPerDay < 30;
         if (!severely && !tooLow) return null;
@@ -1600,10 +1702,10 @@ function TabBudget({ budget, prefs }) {
               {t("budget.warning")}
             </div>
             {tooLow && (
-              <div>{t("budget.tooLow", { amount: `${prefs.currency} ${Math.round(perPersonPerDay)}` })}</div>
+              <div>{t("budget.tooLow", { amount: money(Math.round(perPersonPerDay), prefs.currency) })}</div>
             )}
             {!tooLow && severely && (
-              <div>{t("budget.severely", { entered: `${prefs.currency} ${entTotal.toLocaleString()}`, estimate: `${prefs.currency} ${estimateTotal.toLocaleString()}` })}</div>
+              <div>{t("budget.severely", { entered: money(entTotal, prefs.currency), estimate: money(estimateTotal, prefs.currency), josa })}</div>
             )}
           </div>
         );
@@ -1612,19 +1714,12 @@ function TabBudget({ budget, prefs }) {
       {prefs?.budget && (
         <Card title={t("budget.vsEstimate")}>
           {(() => {
-            const groupSize = prefs.group_size ?? 1;
-            const enteredTotal = prefs.budget_type === "per_person"
-              ? prefs.budget * groupSize
-              : prefs.budget;
-            const enteredPerPerson = prefs.budget_type === "per_person"
-              ? prefs.budget
-              : prefs.budget / groupSize;
             const estColor = isWithinBudget ? "#10b981" : "#ef4444";
             return (
               <div style={styles.budgetCompare}>
                 {perPersonMode ? (
                   <>
-                    <CompareRow label={t("budget.yourBudgetPP")} value={Math.round(enteredPerPerson)} currency={prefs.currency} color="var(--cal-accent)" />
+                    <CompareRow label={t("budget.yourBudgetPP")} value={enteredDisplay} currency={prefs.currency} color="var(--cal-accent)" />
                     <div style={styles.divider} />
                     <CompareRow label={t("budget.estimatePP")} valueRange={[rangeMinPP, rangeMaxPP]} currency={prefs.currency} color={estColor} />
                   </>
@@ -1640,9 +1735,8 @@ function TabBudget({ budget, prefs }) {
           })()}
           {(() => {
             if (!prefs.budget) return null;
-            const enteredBudgetPP = perPersonMode ? prefs.budget : prefs.budget / groupSize;
-
-            if (enteredBudgetPP >= rangeMinPP && enteredBudgetPP <= rangeMaxPP) {
+            // rangeMinPP/rangeMaxPP are in display mode: per person, or the group total.
+            if (enteredDisplay >= rangeMinPP && enteredDisplay <= rangeMaxPP) {
               return (
                 <div style={{
                   marginTop: 14, padding: "10px 14px", borderRadius: 10,
@@ -1656,12 +1750,10 @@ function TabBudget({ budget, prefs }) {
               );
             }
 
-            const isUnder = enteredBudgetPP < rangeMinPP;
-            const diffPP = isUnder ? Math.round(rangeMinPP - enteredBudgetPP) : Math.round(enteredBudgetPP - rangeMaxPP);
-            const diffTotal = Math.round(diffPP * groupSize);
-            const diffLabel = perPersonMode
-              ? t("budget.diffPerPerson", { amount: `${prefs.currency} ${diffPP.toLocaleString()}` })
-              : `${prefs.currency} ${diffTotal.toLocaleString()}`;
+            const isUnder = enteredDisplay < rangeMinPP;
+            const diff = isUnder ? rangeMinPP - enteredDisplay : enteredDisplay - rangeMaxPP;
+            const diffAmount = money(diff, prefs.currency);
+            const diffLabel = perPersonMode ? t("budget.diffPerPerson", { amount: diffAmount }) : diffAmount;
 
             return (
               <div style={{
@@ -1673,12 +1765,12 @@ function TabBudget({ budget, prefs }) {
                 {isUnder ? (
                   <>
                     <span style={{ fontWeight: 700, color: "#f87171" }}>⚠️ </span>
-                    {t("budget.underBy", { diff: diffLabel })}
+                    {t("budget.underBy", { diff: diffLabel, josa })}
                   </>
                 ) : (
                   <>
                     <span style={{ fontWeight: 700, color: "#38bdf8" }}>ℹ️ </span>
-                    {t("budget.overBy", { diff: diffLabel })}
+                    {t("budget.overBy", { diff: diffLabel, josa })}
                   </>
                 )}
               </div>
@@ -1733,9 +1825,8 @@ function EmptyState({ children }) {
 }
 
 function CompareRow({ label, value, valueRange, currency, color, dim }) {
-  const display = valueRange
-    ? `${currency} ${valueRange[0].toLocaleString()} – ${valueRange[1].toLocaleString()}`
-    : `${currency} ${value?.toLocaleString?.() ?? value}`;
+  const { money, moneyRange } = useMoney();
+  const display = valueRange ? moneyRange(valueRange[0], valueRange[1], currency) : money(value, currency);
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: dim ? "3px 0" : "6px 0", opacity: dim ? 0.65 : 1 }}>
       <span style={{ color: "var(--text-muted)", fontSize: dim ? "0.8rem" : "0.9rem" }}>{label}</span>
@@ -1770,15 +1861,32 @@ const styles = {
     width: "100%",
     textAlign: "center",
   },
+  // Header buttons: one shape and font, matching the wizard's buttons.
   newTripBtn: {
-    padding: "8px 16px",
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+    minHeight: 44,
+    padding: "10px 18px",
     border: "1px solid var(--border-col)",
-    borderRadius: 8,
-    background: "transparent",
+    borderRadius: 12,
+    background: "var(--bg-card)",
     color: "var(--white)",
     cursor: "pointer",
-    fontSize: "0.85rem",
+    fontFamily: "var(--font-display)",
+    fontSize: "0.92rem",
+    fontWeight: 700,
+    letterSpacing: "0.02em",
     marginBottom: 0,
+  },
+  planBtnPrimary: {
+    background: "var(--cal-accent)",
+    border: "1px solid var(--cal-accent)",
+    color: "#fff",
+    boxShadow: "0 4px 16px var(--cal-accent-ring)",
+  },
+  planBtnActive: {
+    background: "var(--cal-accent-bg)",
+    border: "1px solid var(--cal-accent)",
+    color: "var(--cal-accent-fg)",
   },
   destination: {
     fontSize: "2.4rem",
@@ -1885,7 +1993,9 @@ const styles = {
     textDecoration: "none",
     border: "1px solid var(--cal-accent)",
     borderRadius: 999,
-    padding: "5px 10px",
+    padding: "8px 14px",
+    minHeight: 40,
+    boxSizing: "border-box",
   },
   overviewText: {
     color: "var(--white)",
@@ -2168,7 +2278,7 @@ const styles = {
   backBtn: {
     padding: "12px 24px",
     border: "1px solid var(--border-col)",
-    borderRadius: 10,
+    borderRadius: 12,
     background: "transparent",
     color: "var(--white)",
     cursor: "pointer",

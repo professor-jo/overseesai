@@ -11,6 +11,7 @@ import ThemeToggle from "../components/ThemeToggle";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useLanguage, useT } from "../i18n/LanguageContext";
 import { ko as koLocale } from "react-day-picker/locale";
+import { koCity, koCountry } from "../i18n/places";
 
 // ─── City name normalizer ─────────────────────────────────────────────────────
 function formatCityFromNominatim(item) {
@@ -115,7 +116,7 @@ function formatDateRange(range, t, locale) {
 
 // ─── Location Input (origin, dropdown-only) ──────────────────────────────────
 function LocationInput({ value, onChange, placeholder, inputStyle: style, isDarkMode }) {
-  const t = useT();
+  const { t, lang } = useLanguage();
   const [query, setQuery] = useState(value || "");
   const [confirmed, setConfirmed] = useState(!!value);
   const [suggestions, setSuggestions] = useState([]);
@@ -130,13 +131,18 @@ function LocationInput({ value, onChange, placeholder, inputStyle: style, isDark
       try {
         const res = await fetch(
           `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=1`,
-          { headers: { "Accept-Language": "en" } }
+          { headers: { "Accept-Language": lang === "ko" ? "ko,en" : "en" } }
         );
         setSuggestions(await res.json());
       } catch { setSuggestions([]); }
       finally { setLoading(false); }
     }, 350);
-  }, []);
+  }, [lang]);
+  // Open suggestions were fetched in the previous language: fetch them again.
+  useEffect(() => {
+    if (suggestions.length && query.trim().length >= 2) search(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
 
   const pick = (item) => {
     const name = formatCityFromNominatim(item);
@@ -216,7 +222,7 @@ function LocationInput({ value, onChange, placeholder, inputStyle: style, isDark
 
 // ─── Map Search Bar ───────────────────────────────────────────────────────────
 function MapSearchBar({ onSelect, isDarkMode = true }) {
-  const t = useT();
+  const { t, lang } = useLanguage();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -230,13 +236,18 @@ function MapSearchBar({ onSelect, isDarkMode = true }) {
       try {
         const res = await fetch(
           `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=6&addressdetails=1`,
-          { headers: { "Accept-Language": "en" } }
+          { headers: { "Accept-Language": lang === "ko" ? "ko,en" : "en" } }
         );
         setSuggestions(await res.json());
       } catch { setSuggestions([]); }
       finally { setLoading(false); }
     }, 350);
-  }, []);
+  }, [lang]);
+  // Open suggestions were fetched in the previous language: fetch them again.
+  useEffect(() => {
+    if (suggestions.length && query.trim().length >= 2) search(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
 
   const pickSuggestion = (item) => {
     const isCountry = item.type === "country" || item.addresstype === "country";
@@ -524,17 +535,18 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
     try {
       const res = await fetch(
         `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`,
-        { headers: { "Accept-Language": "en" } }
+        { headers: { "Accept-Language": lang === "ko" ? "ko,en" : "en" } }
       );
       const data = await res.json();
       const addr = data.address || {};
-      const city = addr.city || addr.town || addr.village || addr.municipality || addr.suburb || addr.county || countryName;
-      const country = addr.country || countryName;
+      const localCountry = lang === "ko" ? koCountry(countryName) : countryName;
+      const city = addr.city || addr.town || addr.village || addr.municipality || addr.suburb || addr.county || localCountry;
+      const country = addr.country || localCountry;
       setClickPopup({ loading: false, city, country, lat, lon, x: popupX, y: popupY });
     } catch {
       setClickPopup(null);
     }
-  }, [screenToLatLon]);
+  }, [screenToLatLon, lang]);
 
   const handleSearchSelect = useCallback(({ name, coords, type, countryName }) => {
     const shortName = type === "city" ? name.split(",")[0].trim() : name;
@@ -601,9 +613,30 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
   useEffect(() => {
     const el = mapRef.current;
     if (!el) return;
-    const handler = (e) => { if (e.ctrlKey) e.preventDefault(); };
-    el.addEventListener("wheel", handler, { passive: false });
-    return () => el.removeEventListener("wheel", handler);
+    // Chrome/Firefox pinch arrives as ctrl+wheel, which the map zooms on itself.
+    let lastCtrlWheel = 0;
+    const onWheel = (e) => { if (e.ctrlKey) { e.preventDefault(); lastCtrlWheel = Date.now(); } };
+    // Safari pinch arrives as gesture events instead: zoom the map with them.
+    let startZoom = 1;
+    const onGestureStart = (e) => {
+      e.preventDefault();
+      setPosition((prev) => { startZoom = prev.zoom; return prev; });
+    };
+    const onGestureChange = (e) => {
+      e.preventDefault();
+      if (Date.now() - lastCtrlWheel < 300) return; // already zoomed via wheel
+      setPosition((prev) => constrain({ ...prev, zoom: startZoom * e.scale }));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onGestureStart, { passive: false });
+    el.addEventListener("gesturechange", onGestureChange, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onGestureStart);
+      el.removeEventListener("gesturechange", onGestureChange);
+    };
+    // constrain is a pure helper; the listeners only need it, not fresh state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleMapMouseMove = useCallback((e) => {
@@ -613,7 +646,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
   }, []);
 
   return (
-    <div ref={mapRef} style={{ ...mapStyles.wrap, background: mapBg }}
+    <div ref={mapRef} data-map-zoom style={{ ...mapStyles.wrap, background: mapBg }}
       onMouseMove={handleMapMouseMove}
       onMouseLeave={() => setHoveredCountry(null)}
     >
@@ -658,6 +691,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
             (city.tier === 3 && position.zoom >= 4.5)
           ).map((city) => {
             // Labels appear at different zoom thresholds per tier to avoid crowding
+            const label = lang === "ko" ? koCity(city.name) : city.name;
             const showLabel =
               (city.tier === 1 && position.zoom >= 2.2) ||
               (city.tier === 2 && position.zoom >= 3.5) ||
@@ -666,14 +700,14 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
               <MapMarker key={city.name} coordinates={[city.coords[1], city.coords[0]]}
                 onClick={() => {
                   if (isMultiDest) {
-                    toggleMultiDestItem({ name: city.name, coords: city.coords, type: "city" });
+                    toggleMultiDestItem({ name: label, coords: city.coords, type: "city" });
                   } else {
-                    onConfirm({ name: city.name, coords: city.coords });
+                    onConfirm({ name: label, coords: city.coords });
                   }
                 }}
                 style={{ cursor: "pointer" }}
               >
-                <title>{city.name}</title>
+                <title>{label}</title>
                 <circle r={2.6 / position.zoom} fill={cityPingColor} fillOpacity={0.92} />
                 <circle r={5.2 / position.zoom} fill={cityPingColor} fillOpacity={isDarkMode ? 0.2 : 0.3} />
                 {showLabel && (
@@ -682,7 +716,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
                     fontSize: `${(isMobile ? 22 : 10) / position.zoom}px`,
                     fill: isDarkMode ? "rgba(255,255,255,0.8)" : "rgba(51,68,85,0.85)",
                     fontWeight: 700, pointerEvents: "none", userSelect: "none",
-                  }}>{city.name}</text>
+                  }}>{label}</text>
                 )}
               </MapMarker>
             );
@@ -1026,7 +1060,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           "Venezuela (Bolivarian Republic of)": "Venezuela",
           "Bolivia (Plurinational State of)": "Bolivia",
         };
-        const displayName = SHORT_NAMES[hoveredCountry] ?? hoveredCountry;
+        const displayName = lang === "ko" ? koCountry(hoveredCountry) : (SHORT_NAMES[hoveredCountry] ?? hoveredCountry);
         return (
           <div style={{
             position: "absolute",
@@ -1294,7 +1328,7 @@ function StepBox({ children, onBack, backLabel, onAltBack, altBackLabel, onNext,
 // ─── Wizard ───────────────────────────────────────────────────────────────────
 export default function Wizard() {
   const isDarkMode = useIsDarkMode();
-  const t = useT();
+  const { t, lang } = useLanguage();
   const [mapDone, setMapDone]         = useState(false);
   const [origin, setOrigin]           = useState("");
   const [destination, setDestination] = useState("");
@@ -1334,7 +1368,9 @@ export default function Wizard() {
 
   const [budget, setBudget]       = useState("");
   const [budgetType, setBudgetType] = useState("total");
-  const [currency, setCurrency]   = useState("CAD");
+  const defaultCurrency = lang === "ko" ? "KRW" : "CAD";
+  const [currencyChoice, setCurrency] = useState(null); // null until the user picks one
+  const currency = currencyChoice ?? defaultCurrency;
   const [transportModes, setTransportModes] = useState(["flight"]);
   const [accommodationType, setAccommodationType] = useState("hotel");
   const [topBudgets, setTopBudgets] = useState(["hotels"]);
@@ -2048,10 +2084,10 @@ function StepDatesAndBudget({
               <select value={currency} onChange={(e) => setCurrency(e.target.value)}
                 style={{ ...styles.input, background: inputBg, border: panelBorder, flex: "0 0 78px", padding: "12px 6px" }}
               >{CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
-              <input type="number" min="1"
+              <input type="text" inputMode="numeric" autoComplete="off"
                 placeholder={budgetType === "per_person" ? t("step1.budgetPlaceholderPP") : t("step1.budgetPlaceholder")}
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
+                value={budget ? Number(budget).toLocaleString("en-US") : ""}
+                onChange={(e) => setBudget(e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 15))}
                 style={{ ...styles.input, background: inputBg, border: panelBorder, flex: 1 }}
               />
             </div>

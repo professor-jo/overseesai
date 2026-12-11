@@ -15,7 +15,9 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(64), unique=True, index=True, nullable=False)
     email = Column(String(128), unique=True, index=True, nullable=False)
+    # "" for accounts that only sign in with Google (the column predates Google sign-in).
     hashed_password = Column(String(256), nullable=False)
+    google_sub = Column(String(64), unique=True, index=True, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     trips = relationship("Trip", back_populates="owner", cascade="all, delete-orphan")

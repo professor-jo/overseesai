@@ -1,17 +1,41 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../contexts/AuthContext";
 import api from "../api";
-import { useT } from "../i18n/LanguageContext";
+import { useLanguage } from "../i18n/LanguageContext";
+import { loadGoogle } from "../lib/google";
+
+/** Google's own "Sign in with Google" button. */
+function GoogleButton({ onUnavailable }) {
+  const ref = useRef(null);
+  const { lang } = useLanguage();
+  useEffect(() => {
+    let cancelled = false;
+    loadGoogle().then((google) => {
+      if (cancelled) return;
+      if (!google || !ref.current) { onUnavailable(); return; }
+      ref.current.innerHTML = "";
+      google.accounts.id.renderButton(ref.current, {
+        type: "standard", theme: "filled_blue", size: "large", shape: "pill",
+        text: "continue_with", width: 300, locale: lang === "ko" ? "ko" : "en",
+      });
+    });
+    return () => { cancelled = true; };
+  }, [lang, onUnavailable]);
+  return <div ref={ref} style={{ display: "flex", justifyContent: "center", minHeight: 44 }} />;
+}
 
 export default function Auth() {
-  const { login, isLoggedIn, getSavedUsername } = useAuth();
+  const { login, isLoggedIn, getSavedUsername, googleError } = useAuth();
   const navigate = useNavigate();
-  const tr = useT();
+  const { t: tr } = useLanguage();
   const location = useLocation();
   const returnTo = location.state?.returnTo || "/";
-  const [tab, setTab] = useState("login");
+  const tab = "login"; // new accounts come from Google; this form is for existing ones
+  const [googleUnavailable, setGoogleUnavailable] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const markGoogleUnavailable = useRef(() => setGoogleUnavailable(true)).current;
   const [form, setForm] = useState({ username: "", email: "", password: "", remember: true });
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -81,9 +105,10 @@ export default function Auth() {
           background: "var(--bg-card-solid)",
           border: "1px solid var(--border-col)",
           borderRadius: 20,
-          padding: "36px 40px",
+          padding: "clamp(24px, 7vw, 36px) clamp(18px, 6vw, 40px)",
           width: 380,
-          maxWidth: "90vw",
+          maxWidth: "calc(100vw - 32px)",
+          boxSizing: "border-box",
         }}
       >
         {/* Logo / brand */}
@@ -93,37 +118,30 @@ export default function Auth() {
           <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>{tr("auth.tagline")}</div>
         </div>
 
-        {/* Tab switcher */}
-        <div style={{
-          display: "flex",
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: 4,
-          marginBottom: 24,
-          gap: 4,
-        }}>
-          {["login", "register"].map((t) => (
-            <button
-              key={t}
-              onClick={() => { setTab(t); setErr(""); }}
-              style={{
-                flex: 1,
-                padding: "8px 0",
-                borderRadius: 9,
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: 14,
-                transition: "all 0.2s",
-                background: tab === t ? "var(--cal-accent)" : "transparent",
-                color: tab === t ? "#fff" : "var(--text-muted)",
-              }}
-            >
-              {t === "login" ? tr("auth.signIn") : tr("auth.register")}
-            </button>
-          ))}
+        {/* Google sign-in */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 20 }}>
+          <div style={{ fontSize: 14, color: "var(--white)", textAlign: "center", lineHeight: 1.5 }}>
+            {tr("auth.googleIntro")}
+          </div>
+          {googleUnavailable
+            ? <div style={{ fontSize: 13, color: "var(--text-muted)", textAlign: "center" }}>{tr("auth.googleUnavailable")}</div>
+            : <GoogleButton onUnavailable={markGoogleUnavailable} />}
+          {googleError && (
+            <div style={{
+              background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)",
+              borderRadius: 8, padding: "8px 12px", fontSize: 13, color: "#f87171",
+            }}>{googleError}</div>
+          )}
         </div>
 
+        {!(showPassword || googleUnavailable) && (
+          <button type="button" onClick={() => setShowPassword(true)} style={{
+            display: "block", margin: "0 auto", background: "none", border: "none",
+            color: "var(--text-muted)", fontSize: 13, textDecoration: "underline", cursor: "pointer",
+          }}>{tr("auth.usePassword")}</button>
+        )}
+
+        {(showPassword || googleUnavailable) && (
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <AnimatePresence mode="wait">
             <motion.div
@@ -218,6 +236,7 @@ export default function Auth() {
             {loading ? tr("auth.wait") : tab === "login" ? tr("auth.signIn") : tr("auth.createAccount")}
           </button>
         </form>
+        )}
       </motion.div>
     </div>
   );

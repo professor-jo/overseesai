@@ -31,3 +31,11 @@ def init_db():
             conn.commit()
         except Exception:
             pass  # Column already exists
+    with engine.connect() as conn:
+        try:
+            conn.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(64)"))
+            conn.commit()
+        except Exception:
+            pass  # Column already exists
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
+        conn.commit()

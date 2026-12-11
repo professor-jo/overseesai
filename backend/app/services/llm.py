@@ -34,6 +34,50 @@ def _get_usd_rate(currency: str) -> float:
         return _USD_FALLBACK_RATES.get(currency, 1.0)
 
 
+_LIVE_RATES: Dict[str, Any] = {"at": 0.0, "date": "", "rates": {}}
+
+
+def _live_usd_rates() -> tuple[Dict[str, float], str]:
+    """All currencies per 1 USD (open.er-api.com, free, no key), cached for an hour."""
+    import time
+
+    if _LIVE_RATES["rates"] and time.time() - _LIVE_RATES["at"] < 3600:
+        return _LIVE_RATES["rates"], _LIVE_RATES["date"]
+    try:
+        resp = _httpx.get("https://open.er-api.com/v6/latest/USD", timeout=5.0)
+        resp.raise_for_status()
+        data = resp.json()
+        rates = {k: float(v) for k, v in (data.get("rates") or {}).items()}
+        if rates:
+            from datetime import datetime, timezone
+            stamp = data.get("time_last_update_unix")
+            date = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat() if stamp else ""
+            _LIVE_RATES.update(at=time.time(), date=date, rates=rates)
+            return rates, date
+    except Exception:
+        pass
+    return {"USD": 1.0, **_USD_FALLBACK_RATES}, ""
+
+
+def _currency_rates(home: str, local_codes: Any) -> Dict[str, Any]:
+    """Exchange rates between the traveler's currency and each destination currency."""
+    codes: List[str] = []
+    for c in local_codes if isinstance(local_codes, list) else [local_codes]:
+        code = str(c or "").strip().upper()[:3]
+        if re.fullmatch(r"[A-Z]{3}", code) and code not in codes:
+            codes.append(code)
+    rates, date = _live_usd_rates()
+    out = []
+    for code in codes:
+        if code == home:
+            out.append({"code": code, "home_per_local": 1.0})
+        elif code in rates and home in rates and rates[code] > 0:
+            out.append({"code": code, "home_per_local": rates[home] / rates[code]})
+        else:
+            out.append({"code": code, "home_per_local": None})
+    return {"_local_currencies": out, "_rates_date": date}
+
+
 def _convert_prices(plan: Dict[str, Any], rate: float) -> Dict[str, Any]:
     """Multiply every numeric price field in plan by rate (USD → user currency)."""
     if rate == 1.0:
@@ -413,7 +457,7 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
         '"grand_total":num,"within_budget":bool,"savings_tip":str},',
         '"transportation_options":[{"type":str,"cabin":str,"durationEstimate":str,"why":str,"priceEstimate":{"min":num,"max":num,"currency":str,"confidence":str,"source":"llm_fallback"},"notes":[str]}],',
         '"local_tips":[str],"recommended_places":[{"name":str,"category":str,"why":str,"neighborhood":str}],',
-        '"must_try_foods":[{"type":str,"dish":str}],"weather_note":str,"currency_note":str}\n',
+        '"must_try_foods":[{"type":str,"dish":str}],"weather_note":str,"currency_note":str,"local_currencies":[str]}\n',
         counts_line,
         multi_city_instruction,
         day_trip_instruction,
@@ -442,6 +486,7 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
         "The priority-based quality rules below determine where within each cell to pick.\n",
         "food_spots.avg_price: '~USD 18-30/person'. popular_dish: one dish. why_popular: 1-2 sentences. review_summary: one line.\n",
         "weather_note: 2 sentences, temp C/F, what to pack.\n",
+        "local_currencies: ISO 4217 code of the currency used in each destination, no duplicates, e.g. [\"JPY\"].\n",
         weekly_instructions,
         "CORE RULE: Plan at REALISTIC prices first. NEVER fabricate low prices to fit the budget — "
         "set within_budget=false if realistic grand_total exceeds the user's budget.\n",
@@ -566,7 +611,7 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
         "  check: grand_total = hotels + activities + food + transport_total + shopping\n",
         f"CABIN (flights only - applies when 'flight' is in transport modes): {cabin_rule} Provide 2-3 options from recommended down to economy. ",
         "priceEstimate.source='llm_fallback'. confidence=low|medium|high. ",
-        "notes must include 'Round-trip estimate' and 'Prices vary by airline and booking date'.\n",
+        "notes must say that the price is a round-trip estimate and that prices vary by airline and booking date (in the plan's language).\n",
         f"savings_tip: Write ONE specific, practical money-saving tip as if you are a long-time local resident of {destination} - ",
         "not a generic travel tip. Reference a real neighbourhood, market, transit line, local habit, or insider trick that only ",
         "someone who has lived there for years would know. Make it feel personal and place-specific. One sentence, vivid and actionable.",
@@ -609,6 +654,11 @@ def _build_trip_plan_prompt(preferences: Dict[str, Any]) -> tuple[str, str]:
 # 1,200 or 1200 or 12.50 — a comma only counts as a thousands separator.
 _NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 _MONEY_TOKEN = re.compile(r"\[\[\s*USD\s*" + _NUM + r"\s*\]\]")
+# The model sometimes reuses the token style for temperatures: [[C 10]], [[°F 50]].
+# A trailing Korean "도" (degrees) is absorbed so "[[C 15]]도" reads "15°C".
+_TEMP_TOKEN = re.compile(r"\[\[\s*°?\s*([CF])\s*(-?(?:" + _NUM[1:-1] + r"))\s*\]\](?:도(?![가-힣]))?")
+# Any other leftover token, e.g. [[JPY 1500]] or [[10]]: drop the brackets.
+_OTHER_TOKEN = re.compile(r"\[\[\s*([^\[\]]*?)\s*\]\]")
 # A bare "$12" / "$1,200" / "USD 12" the model wrote despite instructions.
 # Lookbehind skips prefixed dollars like "HK$" or "S$", which aren't USD.
 _BARE_USD = re.compile(r"(?<![A-Za-z])(?:US)?\$\s?" + _NUM + r"|\bUSD\s?" + _NUM)
@@ -619,7 +669,8 @@ def _money_text_rule() -> str:
         "\nMONEY INSIDE TEXT: Whenever any text field mentions an amount of money (savings_tip, notes, "
         "why, review_summary, itinerary text, etc.), write it as a token like [[USD 25]] — never with "
         "$ or any other symbol or currency. food_spots.avg_price must use the same token, "
-        "e.g. \"[[USD 15]]\" or \"[[USD 10]]–[[USD 20]]\". The tokens are converted for the traveler.\n"
+        "e.g. \"[[USD 15]]\" or \"[[USD 10]]–[[USD 20]]\". The tokens are converted for the traveler. "
+        "Use tokens ONLY for money: write temperatures plainly, e.g. \"10°C (50°F)\".\n"
     )
 
 
@@ -638,7 +689,27 @@ def _language_rule(language: Optional[str], cities: List[str]) -> str:
     )
 
 
-def _localize_money_text(obj: Any, rate: float, currency: str) -> Any:
+# Same rounding and Korean units as the frontend (frontend/src/i18n/money.js).
+_ROUND_UNIT = {
+    "KRW": 10000, "JPY": 1000, "VND": 100000, "IDR": 100000,
+    "CNY": 100, "HKD": 100, "TWD": 100, "THB": 100, "PHP": 100, "INR": 100, "MXN": 100,
+}
+_KO_UNITS = {
+    "KRW": "원", "JPY": "엔", "USD": "달러", "EUR": "유로", "CNY": "위안", "GBP": "파운드",
+    "CAD": " 캐나다 달러", "AUD": " 호주 달러", "HKD": " 홍콩 달러", "TWD": " 대만 달러",
+    "SGD": " 싱가포르 달러", "THB": "바트", "VND": "동",
+}
+
+
+def _round_nice(value: float, currency: str) -> int:
+    """Round to a unit worth about 10,000 won, keeping two significant digits."""
+    unit = _ROUND_UNIT.get(currency, 10)
+    while unit > 1 and abs(value) < unit * 10:
+        unit //= 10
+    return int(round(value / unit) * unit)
+
+
+def _localize_money_text(obj: Any, rate: float, currency: str, language: str = "en") -> Any:
     """Convert USD amounts written inside strings into the traveler's currency."""
 
     def fmt(raw: str) -> str:
@@ -646,18 +717,25 @@ def _localize_money_text(obj: Any, rate: float, currency: str) -> Any:
             amount = float(raw.replace(",", "")) * rate
         except ValueError:
             return raw
-        return f"{currency} {round(amount):,}"
+        n = _round_nice(amount, currency)
+        if language == "ko" and currency in _KO_UNITS:
+            return f"{n:,}{_KO_UNITS[currency]}"
+        return f"{currency} {n:,}"
 
     def fix(text: str) -> str:
         text = _MONEY_TOKEN.sub(lambda m: fmt(m.group(1)), text)
-        return _BARE_USD.sub(lambda m: fmt(m.group(1) or m.group(2)), text)
+        text = _BARE_USD.sub(lambda m: fmt(m.group(1) or m.group(2)), text)
+        if "[[" in text:
+            text = _TEMP_TOKEN.sub(lambda m: f"{m.group(2)}°{m.group(1)}", text)
+            text = _OTHER_TOKEN.sub(lambda m: m.group(1), text)
+        return text
 
     if isinstance(obj, str):
         return fix(obj)
     if isinstance(obj, list):
-        return [_localize_money_text(v, rate, currency) for v in obj]
+        return [_localize_money_text(v, rate, currency, language) for v in obj]
     if isinstance(obj, dict):
-        return {k: (v if k.startswith("_") or k in ("booking_url", "currency", "source") else _localize_money_text(v, rate, currency))
+        return {k: (v if k.startswith("_") or k in ("booking_url", "currency", "source") else _localize_money_text(v, rate, currency, language))
                 for k, v in obj.items()}
     return obj
 
@@ -709,10 +787,11 @@ def iter_trip_plan_events(preferences: Dict[str, Any]):
 
     # Amounts the model wrote inside text ([[USD n]] tokens, or stray "$n")
     # aren't covered by _convert_prices; convert and format them too.
-    result = _localize_money_text(result, rate, currency)
+    result = _localize_money_text(result, rate, currency, preferences.get("language") or "en")
 
     result["_currency"] = currency
     result["_exchange_rate"] = rate
+    result.update(_currency_rates(currency, result.get("local_currencies") or []))
     yield {"type": "done", "result": result}
 
 
@@ -747,7 +826,7 @@ def generate_city_recommendations(country: str, limit: int = 5, language: str = 
     if language == "ko":
         instructions += (
             " Write style_fit, description, attractions, vibe and best_for in natural Korean (한국어). "
-            "Keep \"name\" as the city's standard English name (it is used for map lookups)."
+            "Write \"name\" as the city's standard Korean name (e.g. 교토, 바르셀로나)."
         )
     user_input = (
         f"COUNTRY: {country}\n"
@@ -790,3 +869,52 @@ def generate_city_recommendations(country: str, limit: int = 5, language: str = 
         return {"country": country, "cities": cleaned}
     except Exception:
         return {"country": country, "cities": []}
+
+
+# ─── Translation (language toggle on an existing plan) ───────────────────────
+_LANG_NAMES = {"en": "English", "ko": "Korean (한국어)"}
+_TRANSLATE_CHUNK = 40
+
+
+def _translate_chunk(strings: List[str], language: str) -> List[str]:
+    target = _LANG_NAMES.get(language, "English")
+    example = (
+        '"하카타 (Hakata)" → "Hakata"; "서울특별시, 대한민국" → "Seoul, South Korea"'
+        if language == "en"
+        else '"Hakata" → "하카타 (Hakata)"; "Seoul, South Korea" → "서울특별시, 대한민국"'
+    )
+    instructions = (
+        f"You translate travel-plan text into natural {target}. Input is a JSON array of strings. "
+        'Return STRICT JSON only: {"t": [...]} with exactly one translation per input string, same order, same count. '
+        "Translate every string fully; use the common local name for places, hotels, restaurants and dishes "
+        f"(e.g. {example}). Keep numbers, prices, currency codes, units like °C/°F, URLs and emoji exactly as they are. "
+        "If a string is already in the target language, return it unchanged."
+    )
+    raw = _responses_text(
+        instructions=instructions,
+        user_input=json.dumps(strings, ensure_ascii=False),
+        max_output_tokens=min(16000, 400 + sum(len(s) for s in strings) * 4),
+    )
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("```")[1]
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+    data = _extract_first_json_object(cleaned) or {}
+    out = data.get("t")
+    if not isinstance(out, list) or len(out) != len(strings):
+        return strings  # keep the originals rather than misalign them
+    return [o if isinstance(o, str) and o.strip() else s for o, s in zip(out, strings)]
+
+
+def translate_strings(strings: List[str], language: str) -> List[str]:
+    """Translate a list of UI/plan strings, in parallel chunks, preserving order."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    unique = list(dict.fromkeys(s for s in strings if isinstance(s, str) and s.strip()))
+    chunks = [unique[i:i + _TRANSLATE_CHUNK] for i in range(0, len(unique), _TRANSLATE_CHUNK)]
+    mapping: Dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(chunks)))) as pool:
+        for chunk, result in zip(chunks, pool.map(lambda c: _translate_chunk(c, language), chunks)):
+            mapping.update(zip(chunk, result))
+    return [mapping.get(s, s) for s in strings]
