@@ -5,6 +5,7 @@ import { useAuth } from "../contexts/AuthContext";
 import api from "../api";
 import { useLanguage } from "../i18n/LanguageContext";
 import { useMoney } from "../i18n/money";
+import WakingNotice from "../components/WakingNotice";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useTranslatedStrings } from "../i18n/translateContent";
 
@@ -251,6 +252,7 @@ export default function MyTrips() {
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(null);
   const [err, setErr] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     if (!isLoggedIn) { navigate("/auth", { replace: true }); return; }
@@ -260,12 +262,14 @@ export default function MyTrips() {
 
   async function fetchTrips() {
     setLoading(true);
+    setLoadFailed(false);
     setErr("");
     try {
       const res = await api.get("/trips");
       setTrips(res.data);
-    } catch {
-      setErr(t("trips.loadFailed"));
+    } catch (e) {
+      setLoadFailed(true);
+      setErr(t(e?.response ? "trips.loadFailed" : "gen.unreachable"));
     } finally {
       setLoading(false);
     }
@@ -303,12 +307,12 @@ export default function MyTrips() {
   return (
     // The app locks page scrolling (for the map), so this page scrolls itself.
     <div style={{
-      height: "100dvh",
+      height: "calc(100dvh + var(--toolbar-gap, 0px))",
       overflowY: "auto",
       WebkitOverflowScrolling: "touch",
       boxSizing: "border-box",
       background: "var(--bg-app)",
-      padding: "76px clamp(16px, 4vw, 24px) max(env(safe-area-inset-bottom, 0px) + 24px, 40px)",
+      padding: "76px clamp(16px, 4vw, 24px) calc(max(env(safe-area-inset-bottom, 0px) + 24px, 40px) + var(--toolbar-gap, 0px))",
     }}>
       <style>{css}</style>
       <div style={{ maxWidth: 780, margin: "0 auto" }}>
@@ -328,7 +332,7 @@ export default function MyTrips() {
                 {t("trips.title")}
               </h1>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 6 }}>
-                {loading ? " " : t("trips.summary", { name: user?.username || "", n: trips.length })}
+                {loading || loadFailed ? " " : t("trips.summary", { name: user?.username || "", n: trips.length })}
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -349,10 +353,14 @@ export default function MyTrips() {
 
         {loading ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <WakingNotice />
             {[0, 1].map((i) => (
               <div key={i} style={{ height: 190, borderRadius: 18, background: "var(--bg-card)", border: "1px solid var(--border-col)", opacity: 0.6 }} />
             ))}
           </div>
+        ) : loadFailed ? (
+          // Not "no saved trips": they exist, we just couldn't fetch them.
+          <button className="trips-btn primary" style={primary} onClick={fetchTrips}>{t("trips.retry")}</button>
         ) : trips.length === 0 ? (
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} style={{ textAlign: "center", paddingTop: 70, color: "var(--text-muted)" }}>
             <div style={{ fontSize: 52, marginBottom: 14 }}>🎫</div>

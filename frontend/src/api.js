@@ -71,6 +71,19 @@ const WAKE_LIMIT_MS = 120 * 1000;
 let lastSeenAwake = 0;
 let waking = null;
 
+// Lets the UI explain the wait (see components/WakingNotice.jsx).
+let wakingSince = 0;
+const wakingListeners = new Set();
+function setWakingSince(value) {
+  wakingSince = value;
+  wakingListeners.forEach((notify) => notify());
+}
+export const getWakingSince = () => wakingSince;
+export function subscribeWaking(notify) {
+  wakingListeners.add(notify);
+  return () => wakingListeners.delete(notify);
+}
+
 async function pollHealth() {
   const deadline = Date.now() + WAKE_LIMIT_MS;
   while (Date.now() < deadline) {
@@ -88,7 +101,10 @@ async function pollHealth() {
 /** Resolves true once the backend answers, false if it never does. */
 export function ensureBackendAwake() {
   if (!CONFIGURED_BASE_URL || Date.now() - lastSeenAwake < AWAKE_FOR_MS) return Promise.resolve(true);
-  waking ||= pollHealth().finally(() => { waking = null; });
+  if (!waking) {
+    setWakingSince(Date.now());
+    waking = pollHealth().finally(() => { waking = null; setWakingSince(0); });
+  }
   return waking;
 }
 
@@ -98,7 +114,10 @@ function getAuthHeaders() {
 }
 
 async function requestWithFallback(config) {
-  await ensureBackendAwake();
+  if (!(await ensureBackendAwake())) {
+    // Already waited the full limit: fail now instead of waiting again.
+    throw Object.assign(new Error("Backend unreachable"), { code: "ERR_NETWORK" });
+  }
   try {
     const response = await sendRequest(config);
     lastSeenAwake = Date.now();

@@ -1,6 +1,19 @@
 html, body {
   height: 100%;
   overflow: hidden; /* keep this — outer shell stays fixed */
+  overscroll-behavior-y: none; /* PullToRefresh.jsx replaces the browser's own */
+}
+
+/* iPhone Safari floats its buttons over the bottom ~100px of the page, below what
+   dvh measures. Continue every page that far down so content shows behind them
+   instead of an empty strip. Anything that must stay reachable adds --toolbar-gap
+   to its bottom offset or padding. In in-app browsers the extra is off-screen. */
+:root { --toolbar-gap: 0px; }
+@supports (-webkit-touch-callout: none) and (height: 100dvh) {
+  @media (max-width: 767px) {
+    :root { --toolbar-gap: 120px; }
+    body { height: calc(100dvh + var(--toolbar-gap)); }
+  }
 }
 
 #root {
@@ -46,7 +59,8 @@ html, body {
   background-color: var(--bg-app);
 }
 
-/* Light mode overrides */
+/* Light mode overrides. On :root too: its colour shows behind the status bar. */
+:root.light,
 body.light {
   --bg-app:        #E8F4F8;
   --white:         #334455;

@@ -1,3 +1,4 @@
+import WakingNotice from "../components/WakingNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGeneration } from "../contexts/GenerationContext";
 import { DayPicker } from "react-day-picker";
@@ -463,6 +464,11 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
   const isDarkMode = useIsDarkMode();
   const isMobile = useIsMobile();
   const mapBg = isDarkMode ? "#0d1424" : "#b8dce8";
+  // The browser's bottom toolbar is tinted with the page colour: use the sea's.
+  useEffect(() => {
+    document.body.style.backgroundColor = mapBg;
+    return () => { document.body.style.backgroundColor = ""; };
+  }, [mapBg]);
   const cityPingColor = isDarkMode ? "#3b82f6" : "#0d6b8a";
 
   const [isMultiDest, setIsMultiDest] = useState(initialIsMultiDest);
@@ -758,8 +764,8 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           transition={{ duration: 0.6, delay: 0.1, layout: { duration: 0.35, ease: "easeOut" } }}
           style={{
             ...mapStyles.titleCard,
-            padding: isMobile ? "10px 14px 10px" : "20px 24px 16px",
-            gap: isMobile ? 4 : 6,
+            padding: isMobile ? "22px 18px 16px" : "20px 24px 16px",
+            gap: isMobile ? 12 : 6,
             background: isDarkMode ? "rgba(36,36,36,0.88)" : "rgba(255,249,240,0.95)",
             border: isDarkMode ? "1px solid rgba(255,255,255,0.12)" : "1px solid rgba(168,207,223,0.3)",
             boxShadow: isDarkMode ? "0 8px 40px rgba(0,0,0,0.5)" : "0 4px 16px rgba(168,207,223,0.15)",
@@ -849,7 +855,7 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
           width and would sit on top of them; pinch-zoom covers it there. */}
       {!(isMobile && ((!isMultiDest && selected) || (isMultiDest && multiDests.length > 0))) && (
       <div style={{
-        position: "absolute", bottom: 32, right: 24, zIndex: 1000,
+        position: "absolute", bottom: "calc(32px + var(--toolbar-gap, 0px))", right: 24, zIndex: 1000,
         display: "flex", flexDirection: "column", gap: 6,
       }}>
         {[{ label: "+", delta: 1.5, name: t("map.zoomIn") }, { label: "−", delta: 1 / 1.5, name: t("map.zoomOut") }].map(({ label, delta, name }) => (
@@ -1208,7 +1214,8 @@ function StepBox({ children, onBack, backLabel, onAltBack, altBackLabel, onNext,
 
   if (isGenerating) {
     return (
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: "100%", padding: "12px 0 20px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16, alignItems: "center", justifyContent: "center", width: "100%", padding: "12px 0 20px" }}>
+        <WakingNotice />
         <GeneratingOverlay chars={streamChars} />
       </div>
     );
@@ -1475,6 +1482,7 @@ const handleSubmit = () => {
                 alignItems: "center", justifyContent: "center", gap: 20,
               }}
             >
+              <WakingNotice style={{ maxWidth: "min(420px, calc(100vw - 32px))" }} />
               <GeneratingOverlay chars={streamChars} />
               <div style={{ fontSize: "0.8rem", color: "rgba(180,210,255,0.5)", marginTop: -8 }}>
                 {t("map.browseWhileGenerating")}
@@ -2685,12 +2693,12 @@ const mapStyles = {
   },
   topOverlayCentered: {
     bottom: 0, alignItems: "safe center",
-    padding: "64px 16px max(96px, env(safe-area-inset-bottom, 96px))",
+    padding: "64px 16px calc(max(96px, env(safe-area-inset-bottom, 96px)) + var(--toolbar-gap, 0px))",
   },
   titleCard: {
     backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)",
     borderRadius: 20, padding: "20px 24px 16px",
-    maxWidth: 520, width: "100%",
+    maxWidth: 520, width: "100%", boxSizing: "border-box",
     display: "flex", flexDirection: "column", gap: 6, pointerEvents: "all",
   },
   appName: { fontSize: "0.8rem", fontWeight: 700, color: "var(--cal-accent)", textTransform: "uppercase", letterSpacing: "0.1em" },
@@ -2714,7 +2722,7 @@ const mapStyles = {
   suggestionIcon: { fontSize: "1rem", flexShrink: 0 },
   suggestionText: { fontSize: "0.9rem", lineHeight: 1.3 },
   bottomOverlay: {
-    position: "absolute", bottom: "max(28px, env(safe-area-inset-bottom, 28px))", left: 0, right: 0, zIndex: 1000,
+    position: "absolute", bottom: "calc(max(28px, env(safe-area-inset-bottom, 28px)) + var(--toolbar-gap, 0px))", left: 0, right: 0, zIndex: 1000,
     display: "flex", flexDirection: "column", alignItems: "center", gap: 12, pointerEvents: "none",
   },
   selectedChip: {
@@ -2764,9 +2772,9 @@ const mapStyles = {
 const styles = {
   wrap: {
   display: "flex", flexDirection: "column", alignItems: "center",
-  height: "calc(100dvh - 56px)",
+  height: "calc(100dvh - 56px + var(--toolbar-gap, 0px))",
   width: "100%",
-  padding: "20px 16px max(env(safe-area-inset-bottom, 0px) + 32px, 64px)",
+  padding: "20px 16px calc(max(env(safe-area-inset-bottom, 0px) + 32px, 64px) + var(--toolbar-gap, 0px))",
   boxSizing: "border-box",
   overflowY: "auto",
   overflowX: "hidden",

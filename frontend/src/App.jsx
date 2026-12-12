@@ -5,6 +5,7 @@ import { AuthProvider } from "./contexts/AuthContext";
 import { GenerationProvider } from "./contexts/GenerationContext";
 import { LanguageProvider } from "./i18n/LanguageContext";
 import TitleBar from "./components/TitleBar";
+import PullToRefresh from "./components/PullToRefresh";
 import PageTransition from "./components/PageTransition";
 import Wizard from "./pages/Wizard";
 import TripPlan from "./pages/TripPlan";
@@ -37,6 +38,7 @@ export default function App() {
         <ThemeProvider>
           <GenerationProvider>
             <TitleBar />
+            <PullToRefresh />
             <AnimatedRoutes />
           </GenerationProvider>
         </ThemeProvider>

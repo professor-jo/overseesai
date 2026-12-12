@@ -1,3 +1,4 @@
+import WakingNotice from "../components/WakingNotice";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -126,6 +127,7 @@ export default function Auth() {
           {googleUnavailable
             ? <div style={{ fontSize: 13, color: "var(--text-muted)", textAlign: "center" }}>{tr("auth.googleUnavailable")}</div>
             : <GoogleButton onUnavailable={markGoogleUnavailable} />}
+          <WakingNotice />
           {googleError && (
             <div style={{
               background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)",

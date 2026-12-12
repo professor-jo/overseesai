@@ -6,7 +6,9 @@ export function ThemeProvider({ children }) {
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
+    document.documentElement.classList.toggle("light", !isDark);
     document.body.classList.toggle("light", !isDark);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark ? "#0f1623" : "#E8F4F8");
   }, [isDark]);
 
   return (

@@ -7,6 +7,7 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import api from "../api";
 import { useLanguage, useT } from "../i18n/LanguageContext";
 import { useMoney, josa, roundMoney } from "../i18n/money";
+import WakingNotice from "../components/WakingNotice";
 import { useTranslatedPlan } from "../i18n/translateContent";
 import { strings } from "../i18n/strings";
 
@@ -274,6 +275,7 @@ export default function TripPlan() {
     return (
       <div style={styles.empty}>
         <div style={{ ...styles.emptyText, fontSize: "1rem", opacity: 0.6 }}>{t("plan.loading")}</div>
+        <WakingNotice style={{ maxWidth: "min(420px, calc(100vw - 32px))" }} />
       </div>
     );
   }
@@ -304,9 +306,9 @@ export default function TripPlan() {
 
           {/* Header */}
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} style={styles.header}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8, position: "relative" }}>
               <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/")}>{t("plan.newTrip")}</button>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", position: "relative" }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 {isLoggedIn && !isSharedView && !isMobile && (
                   <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/my-trips")}>
                     {t("plan.myTrips")}
@@ -314,7 +316,8 @@ export default function TripPlan() {
                 )}
                 {/* Share button */}
                 {!isSharedView && (
-                  <div style={{ position: "relative" }}>
+                  // On phones the popover is centred on the whole button row, not the button.
+                  <div style={{ position: isMobile ? "static" : "relative" }}>
                     <button
                       ref={shareBtnRef}
                       className="plan-btn"
@@ -347,7 +350,8 @@ export default function TripPlan() {
                             position: "absolute",
                             top: "calc(100% + 8px)",
                             right: 0,
-                            width: isMobile ? "min(320px, 90vw)" : 340,
+                            ...(isMobile ? { left: 0, margin: "0 auto", maxWidth: 400 } : { width: 340 }),
+                            boxSizing: "border-box",
                             background: isDarkMode ? "rgba(18,18,28,0.98)" : "rgba(255,252,248,0.99)",
                             border: isDarkMode ? "1px solid rgba(255,255,255,0.12)" : "1px solid rgba(168,207,223,0.5)",
                             borderRadius: 14,
@@ -370,6 +374,7 @@ export default function TripPlan() {
                               onFocus={e => e.target.select()}
                               style={{
                                 flex: 1,
+                                minWidth: 0,
                                 padding: "7px 10px",
                                 borderRadius: 8,
                                 border: isDarkMode ? "1px solid rgba(255,255,255,0.12)" : "1px solid rgba(168,207,223,0.5)",
@@ -520,7 +525,8 @@ export default function TripPlan() {
                     ? (isDarkMode ? "#ffffff" : "#0f172a")
                     : (isDarkMode ? "rgba(255,255,255,0.35)" : "rgba(15,23,42,0.35)"),
                   fontWeight: activeTab === tab ? 700 : 400,
-                  ...(isMobile && { flex: "0 0 auto" }),
+                  // Share the full width evenly; scroll only when the labels don't fit.
+                  ...(isMobile && { flex: "1 0 auto" }),
                 }}
               >
                 {t(`tab.${tab}`)}
@@ -1842,9 +1848,9 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    height: "calc(100dvh - 56px)",
+    height: "calc(100dvh - 56px + var(--toolbar-gap, 0px))",
     width: "100%",
-    padding: "16px 16px max(env(safe-area-inset-bottom, 0px) + 16px, 40px)",
+    padding: "16px 16px calc(max(env(safe-area-inset-bottom, 0px) + 16px, 40px) + var(--toolbar-gap, 0px))",
     boxSizing: "border-box",
     overflowY: "scroll",
     overflowX: "hidden",
