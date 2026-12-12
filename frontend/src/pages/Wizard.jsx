@@ -1,3 +1,4 @@
+import TitleBarFollow from "../components/TitleBarFollow";
 import WakingNotice from "../components/WakingNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGeneration } from "../contexts/GenerationContext";
@@ -464,10 +465,11 @@ function MapPhase({ onConfirm, initialIsMultiDest = false, initialMultiDests = [
   const isDarkMode = useIsDarkMode();
   const isMobile = useIsMobile();
   const mapBg = isDarkMode ? "#0d1424" : "#b8dce8";
-  // The browser's bottom toolbar is tinted with the page colour: use the sea's.
+  // The phone's status bar and toolbar are tinted with the page colour: use the sea's.
   useEffect(() => {
-    document.body.style.backgroundColor = mapBg;
-    return () => { document.body.style.backgroundColor = ""; };
+    const root = document.documentElement;
+    root.style.setProperty("--page-edge", mapBg);
+    return () => { root.style.removeProperty("--page-edge"); };
   }, [mapBg]);
   const cityPingColor = isDarkMode ? "#3b82f6" : "#0d6b8a";
 
@@ -1498,6 +1500,7 @@ const handleSubmit = () => {
     <motion.div key="form" initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, ease: "easeOut" }} style={{ ...styles.wrap, position: "relative" }}
     >
+      <TitleBarFollow />
       {/* Atmospheric background clouds */}
       {[
         { top: "3%",  left: "2%",    size: 110, dur: 8,    delay: 0   },
@@ -2772,9 +2775,9 @@ const mapStyles = {
 const styles = {
   wrap: {
   display: "flex", flexDirection: "column", alignItems: "center",
-  height: "calc(100dvh - 56px + var(--toolbar-gap, 0px))",
+  height: "calc(100dvh - var(--bar-space) + var(--toolbar-gap, 0px))",
   width: "100%",
-  padding: "20px 16px calc(max(env(safe-area-inset-bottom, 0px) + 32px, 64px) + var(--toolbar-gap, 0px))",
+  padding: "calc(20px + var(--bar-pad)) 16px calc(max(env(safe-area-inset-bottom, 0px) + 32px, 64px) + var(--toolbar-gap, 0px))",
   boxSizing: "border-box",
   overflowY: "auto",
   overflowX: "hidden",

@@ -92,7 +92,7 @@ export default function Auth() {
 
   return (
     <div style={{
-      height: "100dvh",
+      height: "calc(100dvh - var(--bar-space))",
       display: "flex",
       alignItems: "center",
       justifyContent: "center",

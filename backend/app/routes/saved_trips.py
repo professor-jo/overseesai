@@ -6,10 +6,11 @@ from typing import Optional, Any, Dict, List
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Trip
+from app.models import Trip, TripListShare
 from app.routes.auth import get_current_user
 
 router = APIRouter(prefix="/trips", tags=["trips"])
@@ -65,11 +66,10 @@ def save_trip(req: SaveTripRequest, db: Session = Depends(get_db), user=Depends(
     return {"id": trip.id, "title": trip.title}
 
 
-@router.get("", response_model=List[TripSummary])
-def list_trips(db: Session = Depends(get_db), user=Depends(_auth)):
+def trip_summaries(db: Session, user_id: int) -> List[TripSummary]:
     trips = (
         db.query(Trip)
-        .filter(Trip.user_id == user.id)
+        .filter(Trip.user_id == user_id)
         .order_by(Trip.created_at.desc())
         .all()
     )
@@ -86,6 +86,38 @@ def list_trips(db: Session = Depends(get_db), user=Depends(_auth)):
         )
         for t in trips
     ]
+
+
+@router.get("", response_model=List[TripSummary])
+def list_trips(db: Session = Depends(get_db), user=Depends(_auth)):
+    return trip_summaries(db, user.id)
+
+
+# ── One link to all trips. Declared before /{trip_id} so "share-all" isn't read as an id. ──
+@router.get("/share-all")
+def get_share_all(db: Session = Depends(get_db), user=Depends(_auth)):
+    row = db.query(TripListShare).filter(TripListShare.user_id == user.id).first()
+    return {"share_token": row.share_token if row else None}
+
+
+@router.post("/share-all")
+def start_share_all(db: Session = Depends(get_db), user=Depends(_auth)):
+    row = db.query(TripListShare).filter(TripListShare.user_id == user.id).first()
+    if not row:
+        row = TripListShare(user_id=user.id, share_token=uuid.uuid4().hex)
+        db.add(row)
+        try:
+            db.commit()
+        except IntegrityError:  # two taps at once: use the link that won
+            db.rollback()
+            row = db.query(TripListShare).filter(TripListShare.user_id == user.id).one()
+    return {"share_token": row.share_token}
+
+
+@router.delete("/share-all", status_code=204)
+def stop_share_all(db: Session = Depends(get_db), user=Depends(_auth)):
+    db.query(TripListShare).filter(TripListShare.user_id == user.id).delete()
+    db.commit()
 
 
 def _card_fields(prefs: dict) -> dict:

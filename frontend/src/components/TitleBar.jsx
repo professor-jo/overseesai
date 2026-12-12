@@ -32,9 +32,8 @@ export default function TitleBar() {
         ...styles.bar,
         height: barHeight,
         WebkitAppRegion: hasElectronWindowControls ? "drag" : "initial",
-        // On phones, page content scrolls under the fixed bar; give it a frosted
-        // backdrop so text doesn't show through between the buttons.
-        ...(isMobile && styles.barMobile),
+        // On phones the buttons scroll away with the page (TitleBarFollow.jsx).
+        ...(isMobile && { transform: "translateY(calc(-1 * var(--bar-shift, 0px)))" }),
       }}>
 
         {/* Left: theme toggle */}
@@ -126,7 +125,15 @@ export default function TitleBar() {
           )}
         </div>
       </div>
-      <div style={{ height: barHeight, flexShrink: 0 }} aria-hidden="true" />
+      {/* iPhone Safari colours the clock area from what is fixed to the top edge.
+          The key replaces the element on a theme change so it looks again. */}
+      {isMobile && (
+        <div key={isDark ? "dark" : "light"} aria-hidden="true" style={{
+          position: "fixed", top: 0, left: 0, right: 0, height: 4, zIndex: 9998,
+          pointerEvents: "none", backgroundColor: "var(--page-edge, var(--bg-app))",
+        }} />
+      )}
+      <div style={{ height: "var(--bar-space)", flexShrink: 0 }} aria-hidden="true" />
     </>
   );
 }
@@ -139,12 +146,6 @@ const styles = {
     alignItems: "center",
     background: "transparent",
     zIndex: 9999,
-  },
-  barMobile: {
-    background: "color-mix(in srgb, var(--bg-app) 78%, transparent)",
-    backdropFilter: "blur(10px)",
-    WebkitBackdropFilter: "blur(10px)",
-    borderBottom: "1px solid var(--border-col)",
   },
   themeBtn: {
     display: "flex",

@@ -8,7 +8,16 @@ html, body {
    dvh measures. Continue every page that far down so content shows behind them
    instead of an empty strip. Anything that must stay reachable adds --toolbar-gap
    to its bottom offset or padding. In in-app browsers the extra is off-screen. */
-:root { --toolbar-gap: 0px; }
+:root {
+  --toolbar-gap: 0px;
+  /* Room for the top buttons (TitleBar.jsx): reserved above the page on larger
+     screens, but padding inside the page on phones, where they scroll with it. */
+  --bar-space: 56px;
+  --bar-pad: 0px;
+}
+@media (max-width: 639px) {
+  :root { --bar-space: 0px; --bar-pad: 56px; }
+}
 @supports (-webkit-touch-callout: none) and (height: 100dvh) {
   @media (max-width: 767px) {
     :root { --toolbar-gap: 120px; }
@@ -56,7 +65,7 @@ html, body {
   --cal-accent-ring: rgba(59, 130, 246, 0.25);
 
   color: var(--white);
-  background-color: var(--bg-app);
+  background-color: var(--page-edge, var(--bg-app)); /* --page-edge: the map's sea colour */
 }
 
 /* Light mode overrides. On :root too: its colour shows behind the status bar. */
@@ -78,7 +87,7 @@ body.light {
   --cal-accent-ring: rgba(13, 148, 136, 0.2);
 
   color: var(--white);
-  background-color: var(--bg-app);
+  background-color: var(--page-edge, var(--bg-app)); /* --page-edge: the map's sea colour */
 }
 
 a {

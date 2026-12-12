@@ -1,3 +1,4 @@
+import TitleBarFollow from "../components/TitleBarFollow";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -80,8 +81,10 @@ export default function TripPlan() {
   const { money } = useMoney();
   const loc = useLocation();
   const nav = useNavigate();
-  const { token } = useParams();
-  const isSharedView = !!token;
+  // Either one shared trip, or a trip opened from a friend's shared list.
+  const { token, listToken, tripId } = useParams();
+  const sharedPath = token ? `/shared/${token}` : listToken ? `/shared-trips/${listToken}/${tripId}` : null;
+  const isSharedView = !!sharedPath;
 
   // The plan arrives in router state. It is also kept in sessionStorage for the
   // rest of the tab's session so it survives the sign-in/register round trip and
@@ -103,13 +106,13 @@ export default function TripPlan() {
   const [sharedError, setSharedError] = useState(""); // translation key
 
   useEffect(() => {
-    if (!token) return;
+    if (!sharedPath) return;
     setSharedLoading(true);
-    api.get(`/shared/${token}`)
+    api.get(sharedPath)
       .then(res => { setSharedPlan(res.data.plan); setSharedPrefs(res.data.prefs); })
       .catch(() => setSharedError("plan.invalidLink"))
       .finally(() => setSharedLoading(false));
-  }, [token]);
+  }, [sharedPath]);
 
   // The plan may have been written in the other language: translate it to match the UI.
   const { plan, prefs, status: translateStatus } = useTranslatedPlan(
@@ -139,7 +142,9 @@ export default function TripPlan() {
   // bring the new tab's content back to the top instead of leaving them mid-page.
   const selectTab = (tab, btn) => {
     setActiveTab(tab);
-    btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    // Not scrollIntoView: that also shifts the whole document.
+    const bar = btn?.parentElement;
+    bar?.scrollTo({ left: btn.offsetLeft - bar.offsetLeft - (bar.clientWidth - btn.offsetWidth) / 2, behavior: "smooth" });
     const scroller = scrollRef.current, anchor = tabAnchorRef.current;
     if (!scroller || !anchor) return;
     // anchor is a zero-height marker just above the (sticky) tab bar, so its
@@ -302,12 +307,15 @@ export default function TripPlan() {
     <>
       <style>{scrollbarCSS}</style>
       <div className="trip-scroll" style={styles.wrap} ref={scrollRef}>
+        <TitleBarFollow />
         <div style={styles.content}>
 
           {/* Header */}
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} style={styles.header}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8, position: "relative" }}>
-              <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/")}>{t("plan.newTrip")}</button>
+              {listToken
+                ? <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav(`/shared-trips/${listToken}`)}>{t("friend.back")}</button>
+                : <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/")}>{t("plan.newTrip")}</button>}
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 {isLoggedIn && !isSharedView && !isMobile && (
                   <button className="plan-btn" style={styles.newTripBtn} onClick={() => nav("/my-trips")}>
@@ -1848,9 +1856,9 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    height: "calc(100dvh - 56px + var(--toolbar-gap, 0px))",
+    height: "calc(100dvh - var(--bar-space) + var(--toolbar-gap, 0px))",
     width: "100%",
-    padding: "16px 16px calc(max(env(safe-area-inset-bottom, 0px) + 16px, 40px) + var(--toolbar-gap, 0px))",
+    padding: "calc(16px + var(--bar-pad)) 16px calc(max(env(safe-area-inset-bottom, 0px) + 16px, 40px) + var(--toolbar-gap, 0px))",
     boxSizing: "border-box",
     overflowY: "scroll",
     overflowX: "hidden",
@@ -1927,7 +1935,7 @@ const styles = {
   },
   tabBarSticky: {
     position: "sticky",
-    top: -16, // the scroll container has 16px top padding; stick flush to its edge
+    top: "calc(-16px - var(--bar-pad))", // cancel the scroll container's top padding; stick flush to its edge
     zIndex: 20,
     background: "var(--bg-app)",
     scrollbarWidth: "none",
@@ -2268,7 +2276,7 @@ const styles = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    height: "100dvh",
+    height: "calc(100dvh - var(--bar-space))",
     gap: 16,
   },
   emptyText: {

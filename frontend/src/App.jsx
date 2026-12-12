@@ -11,6 +11,7 @@ import Wizard from "./pages/Wizard";
 import TripPlan from "./pages/TripPlan";
 import Auth from "./pages/Auth";
 import MyTrips from "./pages/MyTrips";
+import SharedTrips from "./pages/SharedTrips";
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -21,6 +22,8 @@ function AnimatedRoutes() {
           <Route path="/" element={<PageTransition><Wizard /></PageTransition>} />
           <Route path="/plan" element={<PageTransition><TripPlan /></PageTransition>} />
           <Route path="/shared/:token" element={<PageTransition><TripPlan /></PageTransition>} />
+          <Route path="/shared-trips/:listToken" element={<PageTransition><SharedTrips /></PageTransition>} />
+          <Route path="/shared-trips/:listToken/:tripId" element={<PageTransition><TripPlan /></PageTransition>} />
           <Route path="/auth" element={<PageTransition><Auth /></PageTransition>} />
           <Route path="/my-trips" element={<PageTransition><MyTrips /></PageTransition>} />
           <Route path="*" element={<Navigate to="/" replace />} />

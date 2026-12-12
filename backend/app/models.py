@@ -47,6 +47,20 @@ class Trip(Base):
         return json.loads(self.prefs_json) if self.prefs_json else {}
 
 
+class TripListShare(Base):
+    """A link to every trip on one account. Deleting the row turns the link off.
+
+    Its own table, so databases that already exist need no column migration.
+    """
+
+    __tablename__ = "trip_list_shares"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False)
+    share_token = Column(String(64), unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class SharedPlan(Base):
     """A trip shared by link without an account.
 

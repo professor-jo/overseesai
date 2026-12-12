@@ -22,6 +22,18 @@ window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && ['=', '+', '-', '_', '0'].includes(e.key)) e.preventDefault()
 })
 
+// The document is never meant to scroll (each page scrolls itself), but browsers
+// still shift it to reveal a focused field and can leave it there, which pushes
+// the top of the page out of reach. Put it back once nobody is typing.
+const isTyping = () => document.activeElement?.matches?.('input:not([readonly]), textarea') ?? false
+const unshift = () => {
+  if (isTyping()) return
+  if (window.scrollY) window.scrollTo(0, 0)
+  if (document.body.scrollTop) document.body.scrollTop = 0
+}
+document.addEventListener('scroll', (e) => { if (e.target === document || e.target === document.body) unshift() }, { capture: true, passive: true })
+document.addEventListener('focusout', () => setTimeout(unshift, 100))
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <App />
