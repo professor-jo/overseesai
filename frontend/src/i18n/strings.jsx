@@ -77,6 +77,7 @@ export const strings = {
     // ── Generation ─────────────────────────────────────────────────────────
     "gen.serverError": "Server error {status}",
     "gen.failed": "Failed to generate trip plan.",
+    "gen.unreachable": "The server is waking up! Please try again in 1 minute!",
 
     // ── Wizard: options ────────────────────────────────────────────────────
     "budgetItem.hotels": "🏨 Accommodation",
@@ -481,6 +482,7 @@ export const strings = {
     // ── Generation ─────────────────────────────────────────────────────────
     "gen.serverError": "서버 오류 {status}",
     "gen.failed": "여행 계획을 생성하지 못했습니다.",
+    "gen.unreachable": "서버가 깨는 중이에요! 1분 뒤 다시 시도해 주세요!",
 
     // ── Wizard: options ────────────────────────────────────────────────────
     "budgetItem.hotels": "🏨 숙소",

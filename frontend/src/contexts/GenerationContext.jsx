@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getBaseUrl } from "../api";
+import { ensureBackendAwake, getBaseUrl } from "../api";
 import { useLanguage } from "../i18n/LanguageContext";
 
 const GenerationContext = createContext(null);
@@ -20,6 +20,7 @@ export function GenerationProvider({ children }) {
     setStreamChars(0);
     setIsGenerating(true);
     try {
+      if (!(await ensureBackendAwake())) throw new Error(t("gen.unreachable"));
       const res = await fetch(`${getBaseUrl()}/plan/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

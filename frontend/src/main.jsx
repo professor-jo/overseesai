@@ -5,6 +5,10 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './fonts.css'
 import './index.css'
 import App from './App.jsx'
+import { ensureBackendAwake } from "./api";
+
+// Start the backend now if it is asleep, so it is ready by the time it is needed.
+ensureBackendAwake();
 
 // No page zoom: only the map zooms (it handles pinch and wheel itself).
 // Chrome/Firefox report a trackpad pinch as ctrl+wheel; Safari (macOS and iOS)

@@ -16,3 +16,10 @@ node_modules/
 
 frontend/playwright-report/
 frontend/test-results/
+
+# Secrets: never commit any env file
+.env
+*.env
+.env.*
+!.env.example
+.neon
