@@ -163,6 +163,25 @@ def _extract_first_json_object(raw: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+_JSON_STRING_OR_TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
+
+
+def _drop_trailing_commas(raw: str) -> str:
+    """Remove commas before a closing bracket, leaving text inside strings alone."""
+    return _JSON_STRING_OR_TRAILING_COMMA.sub(lambda m: "" if m.group(0) == "," else m.group(0), raw)
+
+
+def _is_usable_plan(plan: Dict[str, Any]) -> bool:
+    """Every trip has these (hotels are empty on day trips). Places come late in the
+    JSON, so they also show that the plan wasn't cut off."""
+    return bool(
+        plan.get("activities")
+        and plan.get("food_spots")
+        and (plan.get("itinerary") or plan.get("weekly_plan"))
+        and plan.get("recommended_places")
+    )
+
+
 def _default_trip_plan(raw_text: str) -> Dict[str, Any]:
     return {
         "overview": "Could not parse the trip plan. The response may have been too large — try a shorter trip or fewer destinations.",
@@ -202,14 +221,21 @@ def _parse_trip_plan_payload(raw: str) -> Dict[str, Any]:
         cleaned = cleaned.strip()
 
     parsed: Optional[Dict[str, Any]] = None
-    try:
-        data = json.loads(cleaned)
-        if isinstance(data, str):
-            data = json.loads(data)
-        if isinstance(data, dict):
-            parsed = data
-    except json.JSONDecodeError:
-        parsed = _extract_first_json_object(cleaned)
+    for candidate in (cleaned, _drop_trailing_commas(cleaned)):
+        try:
+            data = json.loads(candidate)
+            if isinstance(data, str):
+                data = json.loads(data)
+            if isinstance(data, dict):
+                parsed = data
+        except json.JSONDecodeError:
+            # When the outer object is broken this can find one nested inside it
+            # (a single hotel, say), which must not pass for the whole plan.
+            found = _extract_first_json_object(candidate)
+            if found and _is_usable_plan(found):
+                parsed = found
+        if parsed:
+            break
 
     if not parsed:
         return _default_trip_plan(cleaned)
@@ -763,20 +789,30 @@ def iter_trip_plan_events(preferences: Dict[str, Any]):
         instructions=instructions,
         input=user_input,
         max_output_tokens=16000,
+        # Not JSON mode: it sends this model into minutes of blank lines and cut-off
+        # plans. Stray commas are repaired in _parse_trip_plan_payload instead.
     )
     if supports_temp:
         kwargs["temperature"] = 0.5
 
-    buffer = ""
-    with client.responses.stream(**kwargs) as stream:
-        for event in stream:
-            if getattr(event, "type", None) == "response.output_text.delta":
-                delta = getattr(event, "delta", "") or ""
-                if delta:
-                    buffer += delta
-                    yield {"type": "delta", "text": delta}
-
-    result = _parse_trip_plan_payload(buffer)
+    for _ in range(2):  # one retry if the plan comes back unreadable or incomplete
+        buffer = ""
+        with client.responses.stream(**kwargs) as stream:
+            for event in stream:
+                if getattr(event, "type", None) == "response.output_text.delta":
+                    delta = getattr(event, "delta", "") or ""
+                    if delta:
+                        buffer += delta
+                        yield {"type": "delta", "text": delta}
+        result = _parse_trip_plan_payload(buffer)
+        if _is_usable_plan(result):
+            break
+    else:
+        # An error the traveler can act on, rather than a plan with empty tabs.
+        raise RuntimeError(
+            "일정을 제대로 만들지 못했어요. 다시 시도해 주세요." if preferences.get("language") == "ko"
+            else "The plan didn't come out right. Please try again."
+        )
 
     # Convert all USD price fields back to the user's chosen currency
     if rate != 1.0:

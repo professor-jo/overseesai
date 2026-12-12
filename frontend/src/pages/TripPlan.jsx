@@ -1,3 +1,4 @@
+import { cityFor, mapsUrl, placeArea } from "../lib/placeLinks";
 import TitleBarFollow from "../components/TitleBarFollow";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -553,12 +554,12 @@ export default function TripPlan() {
               style={{ width: "100%" }}
             >
               {activeTab === "Overview"    && <TabOverview plan={plan} prefs={prefs} />}
-              {activeTab === hotelTabLabel && <TabHotels hotels={plan.hotels || []} currency={prefs?.currency} cities={prefs?.destinations} accommodationType={prefs?.accommodation_type || "hotel"} />}
-              {activeTab === "Experiences"  && <TabActivities activities={plan.activities || []} currency={prefs?.currency} cities={prefs?.destinations} />}
+              {activeTab === hotelTabLabel && <TabHotels hotels={plan.hotels || []} currency={prefs?.currency} destination={prefs?.destination} cities={prefs?.destinations} accommodationType={prefs?.accommodation_type || "hotel"} />}
+              {activeTab === "Experiences"  && <TabActivities activities={plan.activities || []} currency={prefs?.currency} destination={prefs?.destination} cities={prefs?.destinations} />}
               {activeTab === "Food"        && <TabFood foodSpots={plan.food_spots || []} destination={prefs?.destination} cities={prefs?.destinations} />}
               {activeTab === "Transportation" && <TabTransportation options={plan.transportation_options || []} currency={prefs?.currency} origin={prefs?.origin} destination={prefs?.destination} overrideNote={plan._transport_override} groupSize={prefs?.group_size ?? 1} />}
               {activeTab === "Itinerary"   && <TabItinerary itinerary={plan.itinerary || []} currency={prefs?.currency} />}
-              {activeTab === "Weekly Plan" && <TabWeeklyPlan weeklyPlan={plan.weekly_plan || []} destination={prefs?.destination} />}
+              {activeTab === "Weekly Plan" && <TabWeeklyPlan weeklyPlan={plan.weekly_plan || []} destination={prefs?.destination} cities={prefs?.destinations} />}
               {activeTab === "Budget"      && <TabBudget budget={plan.budget_breakdown} prefs={prefs} />}
             </motion.div>
           </AnimatePresence>
@@ -591,8 +592,6 @@ function placeCategoryStyle(category = "") {
 function TabOverview({ plan, prefs }) {
   const t = useT();
   const destination = prefs?.destination || "";
-  const mapsSearch = (q) =>
-    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 
   return (
     <div style={styles.tabContent}>
@@ -605,7 +604,7 @@ function TabOverview({ plan, prefs }) {
               return (
                 <a
                   key={i}
-                  href={mapsSearch(`${p.name} ${destination}`)}
+                  href={mapsUrl(p.name, p.neighborhood, cityFor(`${p.name} ${p.neighborhood || ""}`, prefs?.destinations, destination))}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{
@@ -723,16 +722,6 @@ function CurrencyCard({ plan, prefs }) {
   );
 }
 
-function buildSearchUrl(name, location = "") {
-  const query = encodeURIComponent([name, location].filter(Boolean).join(" "));
-  return `https://www.google.com/maps/search/?api=1&query=${query}`;
-}
-
-function normalizeResourceUrl(url, fallbackName, fallbackLocation) {
-  if (typeof url === "string" && /^https?:\/\//i.test(url.trim())) return url.trim();
-  return buildSearchUrl(fallbackName, fallbackLocation);
-}
-
 /**
  * "후쿠오카 성 유적지 탐방 (Fukuoka Castle Ruins Tour)" → Korean name in the display
  * font, the original name below it in small body text (the pixel font is hard to
@@ -838,19 +827,20 @@ function CityHeader({ name }) {
 }
 
 const ACCOM_META = {
-  hotel:  { icon: "🏨", linkKey: "link.maps",        buildLink: (name, loc) => buildSearchUrl(name, loc) },
-  airbnb: { icon: "🏠", linkKey: "link.airbnb",      buildLink: (name, loc) => `https://www.airbnb.com/s/${encodeURIComponent(loc || name)}/homes` },
-  hostel: { icon: "🛏️", linkKey: "link.hostelworld", buildLink: (name, loc) => `https://www.hostelworld.com/findabed.php/ChosenCity.${encodeURIComponent(loc || name)}` },
-  mixed:  { icon: "🏠", linkKey: "link.maps",        buildLink: (name, loc) => buildSearchUrl(name, loc) },
+  hotel:  { icon: "🏨", linkKey: "link.maps",        buildLink: mapsUrl },
+  airbnb: { icon: "🏠", linkKey: "link.airbnb",      buildLink: (name, area, city) => `https://www.airbnb.com/s/${encodeURIComponent(placeArea(area, city) || name)}/homes` },
+  // Hostelworld searches by city, not by neighbourhood.
+  hostel: { icon: "🛏️", linkKey: "link.hostelworld", buildLink: (name, area, city) => `https://www.hostelworld.com/findabed.php/ChosenCity.${encodeURIComponent(placeArea("", city) || area || name)}` },
+  mixed:  { icon: "🏠", linkKey: "link.maps",        buildLink: mapsUrl },
 };
 
-function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
+function TabHotels({ hotels, currency, destination, cities, accommodationType = "hotel" }) {
   const t = useT();
   const { money } = useMoney();
   const meta = ACCOM_META[accommodationType] || ACCOM_META.hotel;
   if (!hotels.length) return <EmptyState>{t(`hotels.empty.${ACCOM_META[accommodationType] ? accommodationType : "hotel"}`)}</EmptyState>;
   const groups = groupByCity(hotels, cities);
-  const renderHotel = (h, i) => {
+  const renderHotel = (h, i, city) => {
     const typeIcon = accommodationType === "airbnb" ? "🏠"
       : accommodationType === "hostel" ? "🛏️"
       : "🏨";
@@ -870,7 +860,7 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
         <div style={styles.hotelLocation}>📍 {h.location}</div>
         <p style={styles.hotelWhy}>{h.why}</p>
         <div style={{ marginTop: 10 }}>
-          <ResourceLink href={meta.buildLink(h.name, h.location)} label={t(meta.linkKey)} />
+          <ResourceLink href={meta.buildLink(h.name, h.location, city)} label={t(meta.linkKey)} />
         </div>
         {h.amenities?.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -886,21 +876,21 @@ function TabHotels({ hotels, currency, cities, accommodationType = "hotel" }) {
         ? groups.map(([city, items]) => (
             <div key={city}>
               <CityHeader name={city} />
-              {items.map(renderHotel)}
+              {items.map((item, i) => renderHotel(item, i, city))}
             </div>
           ))
-        : hotels.map(renderHotel)}
+        : hotels.map((item, i) => renderHotel(item, i, destination))}
     </div>
   );
 }
 
 // ─── Activities Tab ───────────────────────────────────────────────────────────
-function TabActivities({ activities, currency, cities }) {
+function TabActivities({ activities, currency, destination, cities }) {
   const t = useT();
   const { money } = useMoney();
   if (!activities.length) return <EmptyState>{t("activities.empty")}</EmptyState>;
   const groups = groupByCity(activities, cities);
-  const renderActivity = (a, i) => (
+  const renderActivity = (a, i, city) => (
     <Card key={i}>
       <div style={styles.activityHeader}>
         <PlaceName name={a.name} style={styles.activityName} />
@@ -913,7 +903,7 @@ function TabActivities({ activities, currency, cities }) {
         <span>🕐 {t("activities.best", { time: a.best_time })}</span>
       </div>
       <div style={{ marginTop: 10 }}>
-        <ResourceLink href={buildSearchUrl(a.name)} label={t("link.maps")} />
+        <ResourceLink href={mapsUrl(a.name, a.neighborhood || a.location, city)} label={t("link.maps")} />
       </div>
       {a.tags?.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -928,10 +918,10 @@ function TabActivities({ activities, currency, cities }) {
         ? groups.map(([city, items]) => (
             <div key={city}>
               <CityHeader name={city} />
-              {items.map(renderActivity)}
+              {items.map((item, i) => renderActivity(item, i, city))}
             </div>
           ))
-        : activities.map(renderActivity)}
+        : activities.map((item, i) => renderActivity(item, i, destination))}
     </div>
   );
 }
@@ -942,9 +932,8 @@ function TabFood({ foodSpots, destination, cities }) {
   const t = useT();
   if (!foodSpots.length) return <EmptyState>{t("food.empty")}</EmptyState>;
 
-  const renderFoodSpot = (spot, i) => {
+  const renderFoodSpot = (spot, i, city) => {
     const price = spot.avg_price || spot.price_level || null;
-    const mapsUrl = buildSearchUrl(spot.name, spot.neighborhood || destination);
     return (
       <Card key={i}>
         {/* Name + price */}
@@ -998,7 +987,7 @@ function TabFood({ foodSpots, destination, cities }) {
         </div>
 
         <div style={{ marginTop: 10 }}>
-          <ResourceLink href={mapsUrl} label={t("link.maps")} />
+          <ResourceLink href={mapsUrl(spot.name, spot.neighborhood, city)} label={t("link.maps")} />
         </div>
       </Card>
     );
@@ -1012,10 +1001,10 @@ function TabFood({ foodSpots, destination, cities }) {
         ? groups.map(([city, items]) => (
             <div key={city}>
               <CityHeader name={city} />
-              {items.map(renderFoodSpot)}
+              {items.map((item, i) => renderFoodSpot(item, i, city))}
             </div>
           ))
-        : foodSpots.map(renderFoodSpot)}
+        : foodSpots.map((item, i) => renderFoodSpot(item, i, destination))}
     </div>
   );
 }
@@ -1136,10 +1125,10 @@ function TabTransportation({ options, currency, origin, destination, overrideNot
 
 
 // ─── Weekly Plan Tab ──────────────────────────────────────────────────────────
-function TabWeeklyPlan({ weeklyPlan, destination }) {
+function TabWeeklyPlan({ weeklyPlan, destination, cities }) {
   const t = useT();
   if (!weeklyPlan.length) return <EmptyState>{t("weekly.empty")}</EmptyState>;
-  const mapsSearch = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q + " " + (destination || ""))}`;
+  const mapsSearch = (q) => mapsUrl(q, "", cityFor(q, cities, destination));
   const weekColors = ["#0d9488", "#8b5cf6", "#f59e0b", "#3b82f6", "#ec4899", "#4ade80", "#fb923c", "#38bdf8"];
 
   return (
